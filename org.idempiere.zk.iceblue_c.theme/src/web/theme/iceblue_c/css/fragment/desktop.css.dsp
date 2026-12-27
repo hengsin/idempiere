@@ -472,7 +472,7 @@
 
 <%-- right panel for side gadgets --%>
 .desktop-right-column {
-	width: 200px;
+	width: 320px;
 	border: none;
 	border-left: 1px solid var(--zk-desktop-column-border-color);
 	background-color: var(--zk-desktop-column-background-color);
@@ -484,6 +484,9 @@
 }
 .desktop-right-column .z-east-body {
 	border-left: none;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
 }
 .desktop-layout > div > .z-west-collapsed, .desktop-layout > div > .z-east-collapsed {
 	border-top: none;

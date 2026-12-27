@@ -14,12 +14,18 @@
 
 package org.adempiere.webui.panel;
 
-import org.adempiere.webui.apps.AEnv;
-import org.adempiere.webui.component.Anchorchildren;
-import org.adempiere.webui.component.Anchorlayout;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.logging.Level;
+
+import org.adempiere.base.Service;
+import org.adempiere.webui.adwindow.AbstractADWindowContent;
 import org.adempiere.webui.component.Menupopup;
 import org.adempiere.webui.desktop.IDesktop;
-import org.adempiere.webui.event.ZoomEvent;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -35,7 +41,6 @@ import org.compiere.model.MCtxHelpSuggestion;
 import org.compiere.model.MForm;
 import org.compiere.model.MInfoWindow;
 import org.compiere.model.MProcess;
-import org.compiere.model.MQuery;
 import org.compiere.model.MRole;
 import org.compiere.model.MTab;
 import org.compiere.model.MTask;
@@ -43,6 +48,7 @@ import org.compiere.model.MUserDefForm;
 import org.compiere.model.MUserDefInfo;
 import org.compiere.model.PO;
 import org.compiere.model.X_AD_CtxHelp;
+import org.compiere.util.CLogger;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
 import org.compiere.util.Msg;
@@ -51,99 +57,137 @@ import org.compiere.wf.MWFNode;
 import org.compiere.wf.MWorkflow;
 import org.zkoss.zk.au.out.AuScript;
 import org.zkoss.zk.ui.Component;
+import org.zkoss.zk.ui.Desktop;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.util.Clients;
+import org.zkoss.zul.Div;
 import org.zkoss.zul.Html;
 import org.zkoss.zul.Menuitem;
 import org.zkoss.zul.Panel;
 import org.zkoss.zul.Panelchildren;
 import org.zkoss.zul.Popup;
-import org.zkoss.zul.Style;
+import org.zkoss.zul.Tab;
+import org.zkoss.zul.Tabbox;
+import org.zkoss.zul.Tabpanel;
+import org.zkoss.zul.Tabpanels;
+import org.zkoss.zul.Tabs;
 import org.zkoss.zul.Vlayout;
 
 /**
- * Controller for context help, context tool tip and context quick info gadget.
+ * Controller for the unified contextual right panel:
+ * <ul>
+ *   <li><b>Summary</b> tab: {@link EntitySummaryPanel} (Quick Info, status badges,
+ *       Related Records, Activity &amp; Collaboration, plugin cards)</li>
+ *   <li><b>Help</b> tab: field tooltip ({@code pnlToolTip}) and context help ({@code pnlContextHelp})</li>
+ *   <li><b>Plugin tabs</b>: contributed via {@link IRightPanelTabProvider} OSGi services</li>
+ * </ul>
  * @author Elaine
  */
 public class HelpController
 {	
-	private Anchorlayout dashboardLayout;
-	private Panel pnlToolTip, pnlContextHelp, pnlQuickInfo;
-	private Html htmlToolTip, htmlContextHelp, htmlQuickInfo;
+	private static final CLogger log = CLogger.getCLogger(HelpController.class);
+	private static final String TAB_ID_SUMMARY = "summary";
+	private static final String TAB_ID_HELP = "help";
+
+	private Div root;
+	private Tabbox tabbox;
+	private Tab summaryTab;
+	private Tab helpTab;
+	private EntitySummaryPanel summaryPanel;
+	private Panel pnlToolTip, pnlContextHelp;
+	private Html htmlToolTip, htmlContextHelp;
+	private final Map<String, PluginTabEntry> pluginTabs = new LinkedHashMap<>();
+
+	private String currentCtxType = X_AD_CtxHelp.CTXTYPE_Home;
+	private int currentCtxRecordId = 0;
+	private String userPinnedTabId;
+	private boolean lastPrefersSummary;
+	private boolean programmaticSelect;
+	private Desktop desktop;
 	
 	/**
 	 * Default constructor
 	 */
 	public HelpController()
     {
-		dashboardLayout = new Anchorlayout();
-        dashboardLayout.setSclass("dashboard-layout");
-        ZKUpdateUtil.setVflex(dashboardLayout, "1");
-        ZKUpdateUtil.setHflex(dashboardLayout, "1");
+		root = new Div();
+		root.setSclass("right-panel-root");
+		root.setClientAttribute("role", "complementary");
+		root.setClientAttribute("aria-label", Util.cleanAmp(Msg.getMsg(Env.getCtx(), "QuickInfo")));
+		ZKUpdateUtil.setVflex(root, "1");
+		ZKUpdateUtil.setHflex(root, "1");
     }
 
 	/**
-	 * Render tooltips, context help and quick info.
+	 * @return root component of the unified contextual right panel
+	 */
+	public Component getComponent() {
+		return root;
+	}
+
+	/**
+	 * Render tabbed unified right panel (Summary, Help, and plugin tabs).
 	 * @param parent
 	 * @param desktopImpl
 	 */
 	public void render(Component parent, IDesktop desktopImpl)
     {
-    	Style style = new Style();
-		style.setContent(".z-anchorlayout { overflow:auto } .z-anchorchildren { overflow:visible } ");
-		style.setPage(parent.getPage());
-		
-		parent.appendChild(dashboardLayout);
-        
-        Vlayout dashboardColumnLayout = new Vlayout();
-        ZKUpdateUtil.setHflex(dashboardColumnLayout, "1");
+		this.desktop = parent != null ? parent.getDesktop() : null;
+		parent.appendChild(root);
 
-        Anchorchildren dashboardColumn = new Anchorchildren();
-		dashboardColumn.setAnchor("95% 100%");
-		dashboardColumn.appendChild(dashboardColumnLayout);
-        dashboardLayout.appendChild(dashboardColumn);
-        
-        Panelchildren content = new Panelchildren();
+		tabbox = new Tabbox();
+		tabbox.setSclass("right-panel-tabbox");
+		ZKUpdateUtil.setVflex(tabbox, "1");
+		ZKUpdateUtil.setHflex(tabbox, "1");
+		root.appendChild(tabbox);
 
-        pnlQuickInfo = new Panel();
-        pnlQuickInfo.setSclass("dashboard-widget");
-        pnlQuickInfo.setTitle(Msg.getMsg(Env.getCtx(), "QuickInfo"));
-        pnlQuickInfo.setMaximizable(false);
-        pnlQuickInfo.setCollapsible(true);
-        pnlQuickInfo.setOpen(true);
-        pnlQuickInfo.setBorder("normal");
-    	dashboardColumnLayout.appendChild(pnlQuickInfo);
-    	content = new Panelchildren();
-    	pnlQuickInfo.appendChild(content);
-        content.appendChild(htmlQuickInfo = new Html());
-		Env.setContext(Env.getCtx(), "#clientInfo_QuickInfoComponentId", htmlQuickInfo.getUuid());
-    	htmlQuickInfo.addEventListener(ZoomEvent.EVENT_NAME, new EventListener<Event>() {
-			public void onEvent(Event event) throws Exception {
-				if (event instanceof ZoomEvent) {
-					Clients.clearBusy();
-					ZoomEvent ze = (ZoomEvent) event;
-					if (ze.getData() != null && ze.getData() instanceof MQuery) {
-						AEnv.zoom((MQuery) ze.getData());
-					}
-				}
-				
-			}
-		});
+		Tabs tabs = new Tabs();
+		tabbox.appendChild(tabs);
+		Tabpanels tabpanels = new Tabpanels();
+		tabbox.appendChild(tabpanels);
+
+		Properties ctx = Env.getCtx();
+
+		// Tab 1: Summary (Entity 360°)
+		summaryTab = new Tab(Util.cleanAmp(Msg.getMsg(ctx, "Summary")));
+		summaryTab.setIconSclass(Icon.getIconSclass(Icon.INFO));
+		summaryTab.setAttribute("tabId", TAB_ID_SUMMARY);
+		tabs.appendChild(summaryTab);
+
+		Tabpanel summaryTabpanel = new Tabpanel();
+		summaryTabpanel.setSclass("right-panel-tabpanel");
+		summaryPanel = new EntitySummaryPanel();
+		summaryTabpanel.appendChild(summaryPanel);
+		tabpanels.appendChild(summaryTabpanel);
+
+		// Tab 2: Help (ToolTip + Context Help)
+		helpTab = new Tab(Util.cleanAmp(Msg.getMsg(ctx, "Help")));
+		helpTab.setIconSclass(Icon.getIconSclass(Icon.HELP));
+		helpTab.setAttribute("tabId", TAB_ID_HELP);
+		tabs.appendChild(helpTab);
+
+		Tabpanel helpTabpanel = new Tabpanel();
+		helpTabpanel.setSclass("right-panel-tabpanel");
+		Vlayout helpLayout = new Vlayout();
+		helpLayout.setSclass("right-panel-help-layout");
+		ZKUpdateUtil.setHflex(helpLayout, "1");
+		helpTabpanel.appendChild(helpLayout);
+		tabpanels.appendChild(helpTabpanel);
 
         pnlToolTip = new Panel();
         pnlToolTip.setSclass("dashboard-widget");
-        pnlToolTip.setTitle(Msg.getMsg(Env.getCtx(), "ToolTip"));
+        pnlToolTip.setTitle(Msg.getMsg(ctx, "ToolTip"));
     	pnlToolTip.setMaximizable(false);
     	pnlToolTip.setCollapsible(true);
     	pnlToolTip.setOpen(true);
     	pnlToolTip.setBorder("normal");
-    	dashboardColumnLayout.appendChild(pnlToolTip);
-    	content = new Panelchildren();
+    	helpLayout.appendChild(pnlToolTip);
+    	Panelchildren content = new Panelchildren();
         pnlToolTip.appendChild(content);
         content.appendChild(htmlToolTip = new Html());
-        htmlToolTip.setWidgetOverride("defaultMessage", "'"+Msg.getMsg(Env.getCtx(), "PlaceCursorIntoField")+"'");
+        htmlToolTip.setWidgetOverride("defaultMessage", "'"+Msg.getMsg(ctx, "PlaceCursorIntoField")+"'");
         htmlToolTip.setWidgetOverride("onFieldTooltip", "function(origin,opts,header,description,help,entityType)" +
         		"{let s='<html><body><div class=\"help-content\">';" +
         		"if (typeof header == 'undefined') {s=s+'<i>'+this.defaultMessage+'</i>';} " +
@@ -156,28 +200,80 @@ public class HelpController
         
         pnlContextHelp = new Panel();
         pnlContextHelp.setSclass("dashboard-widget");
-        pnlContextHelp.setTitle(Msg.getMsg(Env.getCtx(), "HowTo"));
+        pnlContextHelp.setTitle(Msg.getMsg(ctx, "HowTo"));
         pnlContextHelp.setMaximizable(false);
         pnlContextHelp.setCollapsible(true);
     	pnlContextHelp.setOpen(true);
     	pnlContextHelp.setBorder("normal");
-    	dashboardColumnLayout.appendChild(pnlContextHelp);
+    	helpLayout.appendChild(pnlContextHelp);
     	content = new Panelchildren();
     	pnlContextHelp.appendChild(content);
-        content.appendChild(htmlContextHelp = new Html());         
+        content.appendChild(htmlContextHelp = new Html());
+
+		// Tab 3+: OSGi IRightPanelTabProvider tabs
+		registerPluginTabs(ctx, tabs, tabpanels, desktopImpl);
+
+		tabbox.addEventListener(Events.ON_SELECT, event -> {
+			if (!programmaticSelect && tabbox.getSelectedTab() != null) {
+				Object id = tabbox.getSelectedTab().getAttribute("tabId");
+				userPinnedTabId = id != null ? id.toString() : null;
+			}
+		});
         
         renderToolTip(null);
         renderCtxHelp(X_AD_CtxHelp.CTXTYPE_Home, 0);
         renderQuickInfo(null);
     }
 
+	private void registerPluginTabs(Properties ctx, Tabs tabs, Tabpanels tabpanels, IDesktop desktopImpl) {
+		try {
+			List<IRightPanelTabProvider> providers = Service.locator()
+					.list(IRightPanelTabProvider.class).getServices();
+			if (providers == null || providers.isEmpty()) {
+				return;
+			}
+			List<IRightPanelTabProvider> sorted = new ArrayList<>(providers);
+			sorted.sort(Comparator.comparingInt(IRightPanelTabProvider::getPriority));
+			for (IRightPanelTabProvider provider : sorted) {
+				if (provider == null || Util.isEmpty(provider.getTabId())) {
+					continue;
+				}
+				try {
+					Tab tab = new Tab(Util.cleanAmp(provider.getLabel(ctx)));
+					if (!Util.isEmpty(provider.getIconSclass())) {
+						tab.setIconSclass(provider.getIconSclass());
+					}
+					tab.setAttribute("tabId", provider.getTabId());
+					tabs.appendChild(tab);
+
+					Tabpanel tp = new Tabpanel();
+					tp.setSclass("right-panel-tabpanel");
+					provider.createTabContent(tp, desktopImpl);
+					tabpanels.appendChild(tp);
+
+					pluginTabs.put(provider.getTabId(), new PluginTabEntry(provider, tab, tp));
+				} catch (Exception e) {
+					log.log(Level.WARNING, "Failed to initialize right panel tab provider: " + provider.getTabId(), e);
+				}
+			}
+		} catch (Exception e) {
+			log.log(Level.FINE, "No IRightPanelTabProvider services available", e);
+		}
+	}
+
 	/**
 	 * Setup client side script for field tooltip
 	 */
 	public void setupFieldTooltip() {
+		if (htmlToolTip == null) {
+			return;
+		}
 		Clients.response("helpControllerFieldTooltip", 
 				new AuScript(htmlToolTip, "(function(){let w=zk.Widget.$('#"+htmlToolTip.getUuid()
 				+"');zWatch.listen({onFieldTooltip: w});})()"));
+		if (summaryPanel != null) {
+			summaryPanel.registerQuickInfoComponentId();
+		}
 	}
     
 	/**
@@ -288,6 +384,9 @@ public class HelpController
     			
     	if (recordId == 0)
     		ctxType = X_AD_CtxHelp.CTXTYPE_Home;
+
+    	this.currentCtxType = ctxType;
+    	this.currentCtxRecordId = recordId;
     	
     	pnlToolTip.setVisible(ctxType.equals(X_AD_CtxHelp.CTXTYPE_Tab) || 
     			ctxType.equals(X_AD_CtxHelp.CTXTYPE_Process) || 
@@ -710,37 +809,148 @@ public class HelpController
 	}
 
     /**
-     * Render quick info (AD_StatusLine)
-     * @param obj
+     * Render quick info / Entity 360° summary (backward-compatible entry point).
+     * @param obj {@link GridTab}, {@link InfoPanel}, or null
      */
     public void renderQuickInfo(Object obj) {
-    	if (obj == null) {
-        	pnlQuickInfo.setVisible(false);
+    	if (obj instanceof GridTab) {
+    		renderQuickInfo((GridTab) obj, null);
+    	} else if (obj instanceof InfoPanel) {
+    		renderQuickInfo((InfoPanel) obj);
     	} else {
-    		String widget = "";
-    		if(obj instanceof GridTab) {
-    			widget = ((GridTab)obj).getStatusLinesWidget();
-    		}
-    		else if(obj instanceof InfoPanel) {
-    			widget = ((InfoPanel)obj).getStatusLinesWidget();
-    		}
-    		else {
-    			pnlQuickInfo.setVisible(false);
-    			return;
-    		}
-    		
-    		if (widget == null) {
-            	pnlQuickInfo.setVisible(false);
-    		} else {
-            	pnlQuickInfo.setVisible(true);
-            	StringBuilder sb = new StringBuilder();
-            	sb.append("<div class=\"help-content\">\n");
-       			sb.append(widget);
-            	sb.append("</div>\n");
-            	htmlQuickInfo.setContent(sb.toString());
-    		}
+    		updateSummaryContext(EntitySummaryContext.empty(currentCtxType, currentCtxRecordId, resolveDesktop()), null);
     	}
 	}
+
+    /**
+     * Render quick info / Entity 360° summary for an active AD Window tab.
+     * @param gridTab active tab (may be null)
+     * @param windowContent active window content (may be null)
+     */
+    public void renderQuickInfo(GridTab gridTab, AbstractADWindowContent windowContent) {
+    	if (gridTab == null) {
+    		updateSummaryContext(EntitySummaryContext.empty(currentCtxType, currentCtxRecordId, resolveDesktop()), null);
+    		return;
+    	}
+    	String widget = gridTab.getStatusLinesWidget();
+    	EntitySummaryContext ctxSnapshot = EntitySummaryContext.fromGridTab(
+    			currentCtxType, currentCtxRecordId, gridTab, windowContent, !Util.isEmpty(widget), resolveDesktop());
+    	updateSummaryContext(ctxSnapshot, widget);
+    }
+
+    /**
+     * Render quick info / Entity 360° summary for an active Info Window.
+     * @param infoPanel active info panel (may be null)
+     */
+    public void renderQuickInfo(InfoPanel infoPanel) {
+    	if (infoPanel == null) {
+    		updateSummaryContext(EntitySummaryContext.empty(currentCtxType, currentCtxRecordId, resolveDesktop()), null);
+    		return;
+    	}
+    	String widget = infoPanel.getStatusLinesWidget();
+    	EntitySummaryContext ctxSnapshot = EntitySummaryContext.fromInfoPanel(
+    			currentCtxType, currentCtxRecordId, infoPanel, !Util.isEmpty(widget), resolveDesktop());
+    	updateSummaryContext(ctxSnapshot, widget);
+    }
+
+    /**
+     * Cancel pending background timers, clear session caches, and notify plugin tabs.
+     */
+    public void cleanup() {
+    	if (summaryPanel != null) {
+    		summaryPanel.cleanup();
+    	}
+    	for (PluginTabEntry entry : pluginTabs.values()) {
+    		try {
+    			entry.provider.onCleanup();
+    		} catch (Exception e) {
+    			log.log(Level.WARNING, "Error cleaning up right panel tab provider: " + entry.provider.getTabId(), e);
+    		}
+    	}
+    }
+
+    private void updateSummaryContext(EntitySummaryContext context, String quickInfoWidgetHtml) {
+    	if (summaryPanel != null) {
+    		summaryPanel.render(context, quickInfoWidgetHtml);
+    	}
+    	for (PluginTabEntry entry : pluginTabs.values()) {
+    		try {
+    			boolean visible = entry.provider.isVisible(context);
+    			entry.tab.setVisible(visible);
+    			entry.tabpanel.setVisible(visible);
+    			entry.provider.onContextChanged(context);
+    		} catch (Exception e) {
+    			log.log(Level.WARNING, "Error updating right panel tab provider: " + entry.provider.getTabId(), e);
+    		}
+    	}
+    	applySmartTabSelection(context);
+    }
+
+    private void applySmartTabSelection(EntitySummaryContext context) {
+    	if (tabbox == null || summaryTab == null || helpTab == null) {
+    		return;
+    	}
+    	boolean prefersSummary = context != null && context.prefersSummaryTab();
+
+    	// Keep pinned plugin tab while it remains visible
+    	if (userPinnedTabId != null && pluginTabs.containsKey(userPinnedTabId)) {
+    		PluginTabEntry entry = pluginTabs.get(userPinnedTabId);
+    		if (entry.tab.isVisible()) {
+    			selectTabProgrammatically(entry.tab);
+    			lastPrefersSummary = prefersSummary;
+    			return;
+    		}
+    		userPinnedTabId = null;
+    	}
+
+    	// Reset Help/Summary pin only when transitioning between record and non-record contexts
+    	if (userPinnedTabId != null && prefersSummary != lastPrefersSummary) {
+    		userPinnedTabId = null;
+    	}
+    	lastPrefersSummary = prefersSummary;
+
+    	if (userPinnedTabId != null) {
+    		if (TAB_ID_SUMMARY.equals(userPinnedTabId)) {
+    			selectTabProgrammatically(summaryTab);
+    		} else if (TAB_ID_HELP.equals(userPinnedTabId)) {
+    			selectTabProgrammatically(helpTab);
+    		}
+    		return;
+    	}
+
+    	selectTabProgrammatically(prefersSummary ? summaryTab : helpTab);
+    }
+
+    private void selectTabProgrammatically(Tab tab) {
+    	if (tab == null || tabbox.getSelectedTab() == tab) {
+    		return;
+    	}
+    	programmaticSelect = true;
+    	try {
+    		tabbox.setSelectedTab(tab);
+    	} finally {
+    		programmaticSelect = false;
+    	}
+    }
+
+    private Desktop resolveDesktop() {
+    	if (desktop != null && desktop.isAlive()) {
+    		return desktop;
+    	}
+    	return root != null ? root.getDesktop() : null;
+    }
+
+    private static final class PluginTabEntry {
+    	final IRightPanelTabProvider provider;
+    	final Tab tab;
+    	final Tabpanel tabpanel;
+
+    	PluginTabEntry(IRightPanelTabProvider provider, Tab tab, Tabpanel tabpanel) {
+    		this.provider = provider;
+    		this.tab = tab;
+    		this.tabpanel = tabpanel;
+    	}
+    }
 
     /**
      * @param htmlString

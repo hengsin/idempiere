@@ -130,6 +130,8 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 	private static final String HOME_TAB_RENDER_ATTR = "homeTab.render";
 
 	private static final String HELP_CONTROLLER_WIDTH_PREFERENCE = "HelpController.Width";
+	private static final String DEFAULT_RIGHT_PANEL_WIDTH = "320px";
+	private static final int RIGHT_PANEL_OVERLAY_BREAKPOINT = 1024;
 
 	private static final String SIDE_CONTROLLER_WIDTH_PREFERENCE = "SideController.Width";
 	
@@ -186,6 +188,9 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 
     /** True if Right side Quick info is visible */
     private boolean    isQuickInfoOpen    = true;
+
+    /** True when the right panel is currently rendered in slide-over overlay mode */
+    private boolean    isRightPanelOverlay = false;
 
     /**
      * Default constructor
@@ -310,28 +315,29 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
         
         String westWidth = getWestWidthPreference();        
         String eastWidth = getEastWidthPreference();
+        String effectiveEastWidth = eastWidth != null ? eastWidth : DEFAULT_RIGHT_PANEL_WIDTH;
 
         //Set preference width
-        if( westWidth != null || eastWidth != null ){
+        if( westWidth != null || effectiveEastWidth != null ){
         	
         	//If both panels have preferred size check that the sum is not bigger than the browser
-        	if( westWidth != null && eastWidth != null ){
+        	if( westWidth != null && effectiveEastWidth != null ){
             	ClientInfo browserInfo = getClientInfo();
         		int browserWidth = browserInfo.desktopWidth;
         		int wWidth = Integer.valueOf(westWidth.replace("px", ""));
-        		int eWidth = Integer.valueOf(eastWidth.replace("px", ""));
+        		int eWidth = Integer.valueOf(effectiveEastWidth.replace("px", ""));
         		
         		if( eWidth + wWidth <= browserWidth ){
         			ZKUpdateUtil.setWidth(w, westWidth);
-        			ZKUpdateUtil.setWidth(e, eastWidth);
+        			ZKUpdateUtil.setWidth(e, effectiveEastWidth);
         		}
         		
         	}
         	else if ( westWidth != null )
             	ZKUpdateUtil.setWidth(w, westWidth);
 
-        	else if ( eastWidth != null )
-            	ZKUpdateUtil.setWidth(e, eastWidth);
+        	else if ( effectiveEastWidth != null )
+            	ZKUpdateUtil.setWidth(e, effectiveEastWidth);
         }
                 
         boolean helpCollapsed= pref.isPropertyBool(UserPreference.P_HELP_COLLAPSED);
@@ -340,27 +346,6 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
         helpController.render(e, this);
 
         if (mobile) {
-        	e.setVisible(false);
-        	e.setOpen(false);
-        	Component content = e.getFirstChild();
-        	eastPopup = new Popup();
-        	ToolBarButton btn = new ToolBarButton();
-        	btn.setIconSclass(Icon.getIconSclass(Icon.REMOVE));
-        	btn.addEventListener(Events.ON_CLICK, evt -> {
-				eastPopup.close();
-				isQuickInfoOpen = false;
-			});
-        	eastPopup.appendChild(btn);
-        	btn.setStyle("position: absolute; top: 20px; right: 0px; padding: 2px 0px;");
-        	eastPopup.setStyle("padding-top: 20px;");
-        	eastPopup.appendChild(content);
-        	eastPopup.setPage(getComponent().getPage());
-        	eastPopup.setHeight("100%");        	
-        	helpController.setupFieldTooltip();
-        	eastPopup.addEventListener(Events.ON_OPEN, (OpenEvent oe) -> {
-				isQuickInfoOpen = oe.isOpen();
-			});
-        	
         	westPopup = new Popup();        	
         	westPopup.setStyle("padding-top: 10px;");
         	westPopup.setPage(getComponent().getPage());
@@ -446,6 +431,7 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
         contextHelp.setTooltiptext(Util.cleanAmp(Msg.getElement(Env.getCtx(), "AD_CtxHelp_ID")));
         contextHelp.setVisible(!e.isVisible());
         isQuickInfoOpen = e.isVisible();
+        updateRightPanelMode(getClientInfo());
         
         if (!mobile) {
 	        boolean headerCollapsed= pref.isPropertyBool(UserPreference.P_HEADER_COLLAPSED);
@@ -625,7 +611,8 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 				menuSearchPanel.getParent().insertBefore(westBtn, menuSearchPanel);				
 			}
         	setSidePopupWidth(westPopup);
-        	setSidePopupWidth(eastPopup);
+        	if (eastPopup != null)
+        		updateRightPanelPopupWidth();
 		}
 		else
 		{
@@ -723,8 +710,9 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
         	}
         	else if (comp == contextHelp)
         	{
-        		if (mobile && eastPopup != null)
+        		if (isRightPanelOverlay && eastPopup != null)
         		{
+        			updateRightPanelPopupWidth();
         			eastPopup.open(layout.getCenter(), "overlap_end");
         			isQuickInfoOpen = true;
             		updateHelpQuickInfo(gridTab);
@@ -864,6 +852,9 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 	 */
 	private void asyncLogout(Callback<Boolean> callback) {
 		unbindEventManager();
+		if (helpController != null) {
+			helpController.cleanup();
+		}
 		if (dashboardController != null) {
 			dashboardController.onLogOut();
 			dashboardController = null;
@@ -1005,6 +996,9 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 	@Override
 	public void cleanup(Desktop desktop) throws Exception {
 		unbindEventManager();
+		if (helpController != null) {
+			helpController.cleanup();
+		}
 	}
 
 	@Override
@@ -1052,8 +1046,10 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 	@Override
 	public void updateHelpQuickInfo(GridTab gridTab) {
         this.gridTab = gridTab;
-        if (isQuickInfoOpen)
-            helpController.renderQuickInfo(gridTab);
+        if (isQuickInfoOpen) {
+            ADWindow adwindow = ADWindow.findADWindow(getActiveWindow());
+            helpController.renderQuickInfo(gridTab, adwindow != null ? adwindow.getADWindowContent() : null);
+        }
 	}
 
 	@Override
@@ -1187,11 +1183,105 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 	@Override
 	public void setClientInfo(ClientInfo clientInfo) {
 		super.setClientInfo(clientInfo);
+		updateRightPanelMode(clientInfo);
 		if (clientInfo.tablet) {
 			if (homeTab != null && homeTab.getAttribute(HOME_TAB_RENDER_ATTR) != null) {
 				dashboardController.updateLayout(clientInfo);
 				updateSideLayout();
 			}
+		}
+	}
+
+	/**
+	 * Switch right panel between docked East mode and slide-over overlay mode
+	 * based on viewport width ({@value #RIGHT_PANEL_OVERLAY_BREAKPOINT}px) or mobile client.
+	 * @param clientInfo current client viewport info
+	 */
+	private void updateRightPanelMode(ClientInfo clientInfo) {
+		if (layout == null || layout.getEast() == null || helpController == null) {
+			return;
+		}
+		boolean shouldOverlay = mobile || (clientInfo != null && clientInfo.desktopWidth > 0
+				&& clientInfo.desktopWidth <= RIGHT_PANEL_OVERLAY_BREAKPOINT);
+		if (shouldOverlay == isRightPanelOverlay && (!shouldOverlay || eastPopup != null)) {
+			if (shouldOverlay && eastPopup != null) {
+				updateRightPanelPopupWidth();
+			}
+			return;
+		}
+
+		Component panelContent = helpController.getComponent();
+		East e = layout.getEast();
+		if (shouldOverlay) {
+			isRightPanelOverlay = true;
+			e.setVisible(false);
+			e.setOpen(false);
+			ensureEastPopup();
+			if (panelContent.getParent() != eastPopup) {
+				eastPopup.appendChild(panelContent);
+			}
+			updateRightPanelPopupWidth();
+			helpController.setupFieldTooltip();
+			if (contextHelp != null) {
+				contextHelp.setVisible(true);
+			}
+			isQuickInfoOpen = false;
+		} else {
+			isRightPanelOverlay = false;
+			if (eastPopup != null) {
+				eastPopup.close();
+			}
+			if (panelContent.getParent() != e) {
+				e.appendChild(panelContent);
+			}
+			helpController.setupFieldTooltip();
+			boolean helpCollapsed = SessionManager.getSessionApplication().getUserPreference()
+					.isPropertyBool(UserPreference.P_HELP_COLLAPSED);
+			e.setVisible(!helpCollapsed);
+			e.setOpen(!helpCollapsed);
+			if (contextHelp != null) {
+				contextHelp.setVisible(helpCollapsed);
+			}
+			isQuickInfoOpen = !helpCollapsed;
+			if (isQuickInfoOpen && gridTab != null) {
+				updateHelpQuickInfo(gridTab);
+			}
+		}
+	}
+
+	private void ensureEastPopup() {
+		if (eastPopup != null) {
+			return;
+		}
+		eastPopup = new Popup();
+		eastPopup.setSclass("right-panel-overlay");
+		ToolBarButton btn = new ToolBarButton();
+		btn.setIconSclass(Icon.getIconSclass(Icon.REMOVE));
+		btn.setSclass("right-panel-overlay-close");
+		btn.addEventListener(Events.ON_CLICK, evt -> {
+			eastPopup.close();
+			isQuickInfoOpen = false;
+		});
+		eastPopup.appendChild(btn);
+		eastPopup.setPage(getComponent().getPage());
+		eastPopup.setHeight("100%");
+		eastPopup.addEventListener(Events.ON_OPEN, (OpenEvent oe) -> {
+			isQuickInfoOpen = oe.isOpen();
+			if (oe.isOpen() && gridTab != null) {
+				updateHelpQuickInfo(gridTab);
+			}
+		});
+	}
+
+	private void updateRightPanelPopupWidth() {
+		if (eastPopup == null) {
+			return;
+		}
+		if (mobile) {
+			setSidePopupWidth(eastPopup);
+		} else {
+			eastPopup.setWidth("360px");
+			eastPopup.setStyle("max-width: 85vw;");
 		}
 	}
 
@@ -1202,7 +1292,7 @@ public class DefaultDesktop extends TabbedDesktop implements MenuListener, Seria
 		if (westPopup != null && westPopup.getChildren().size() > 1)
 			setSidePopupWidth(westPopup);
 		if (eastPopup != null && eastPopup.getChildren().size() > 1)
-			setSidePopupWidth(eastPopup);
+			updateRightPanelPopupWidth();
 	}  
 
 	/**

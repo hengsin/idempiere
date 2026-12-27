@@ -423,7 +423,7 @@
 }
 
 .desktop-right-column {
-	width: 200px;
+	width: 320px;
 	border: none;
 	border-left: 1px solid #C5C5C5;
 	background-color: #E4E4E4;
@@ -446,6 +446,9 @@
 
 .desktop-right-column .z-east-body {
 	border-left: none;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
 }
 
 .desktop-layout > div > .z-west-collapsed, .desktop-layout > div > .z-east-collapsed {
