@@ -65,6 +65,12 @@ zkforge.keylistener.KeyListener = zk.$extends(zul.Widget, {
 	keyDown: function(evt) {
 		if (!evt) evt = window.event;
 
+		// Let Command Palette handle its own navigation keys (arrows, enter) without stealing focus/events
+		if (!evt.ctrlKey && !evt.metaKey && !evt.altKey && evt.target
+				&& jq(evt.target).closest('.command-palette-dialog').length > 0) {
+			return true;
+		}
+
 		var keycode = evt.keyCode, zkcode=''; //zkcode used to search z.ctkeys
 		switch (keycode) {
 			case 13: //ENTER
@@ -89,7 +95,7 @@ zkforge.keylistener.KeyListener = zk.$extends(zul.Widget, {
 					zkcode = String.fromCharCode('P'.charCodeAt(0) + (keycode - 112));
 						//M~Z: F1~F12
 					break;
-				} else if (evt.ctrlKey || evt.altKey) {
+				} else if (evt.ctrlKey || evt.altKey || (evt.metaKey && !evt.shiftKey && keycode == 75)) {
 					zkcode = String.fromCharCode(keycode).toLowerCase();
 					break;
 				}
@@ -110,7 +116,8 @@ zkforge.keylistener.KeyListener = zk.$extends(zul.Widget, {
 			// _autoBlur = true will let current focus control blur but this event is sent after key event, so haven't valuable
 			if (zk.currentFocus)//just need to raise it when have control got focus, other NPE
 				id.zk.Extend.fakeOnchange (zk.currentFocus);
-			zAu.send(new zk.Event(zk.Widget.$(this), 'onCtrlKey', {keyCode: keycode, ctrlKey: evt.ctrlKey, shiftKey: evt.shiftKey, altKey: evt.altKey}, {toServer: true}));
+			var isCtrl = evt.ctrlKey || (evt.metaKey && !evt.altKey && !evt.shiftKey && keycode == 75);
+			zAu.send(new zk.Event(zk.Widget.$(this), 'onCtrlKey', {keyCode: keycode, ctrlKey: isCtrl, shiftKey: evt.shiftKey, altKey: evt.altKey}, {toServer: true}));
 			
 			return false;
 		}
@@ -120,7 +127,8 @@ zkforge.keylistener.KeyListener = zk.$extends(zul.Widget, {
 	inCtrlKeys: function(evt, zkcode, keys) {
 		if (keys) {
 			//format: ctl+k;alt+k;shft+k;k
-			var cc = evt.ctrlKey ? '^': evt.altKey ? '@': evt.shiftKey ? '$': '#';
+			var isCtrl = evt.ctrlKey || (evt.metaKey && !evt.altKey && !evt.shiftKey && evt.keyCode == 75);
+			var cc = isCtrl ? '^': evt.altKey ? '@': evt.shiftKey ? '$': '#';
 			var j = keys.indexOf(cc), k = keys.indexOf(';', j + 1);
 			if (j >=0 && k >= 0) {
 				keys = keys.substring(j + 1, k);

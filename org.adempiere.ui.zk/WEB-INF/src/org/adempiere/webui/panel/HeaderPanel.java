@@ -30,9 +30,12 @@ import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.AboutWindow;
 import org.compiere.model.MQuery;
+import org.compiere.model.MSysConfig;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
+import org.idempiere.ui.zk.command.CommandPaletteDialog;
+import org.idempiere.ui.zk.command.CommandPaletteTrigger;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
@@ -69,6 +72,12 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 
 	private GlobalSearch globalSearch;
 
+	private CommandPaletteTrigger commandPaletteTrigger;
+
+	private CommandPaletteDialog commandPaletteDialog;
+
+	private boolean commandPaletteEnabled;
+
 	/**
 	 * Default constructor
 	 */
@@ -102,6 +111,7 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 
     	btnMenu.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(),"Menu")) + " Alt+M");
     	btnMenu.addEventListener(Events.ON_CLICK, this);
+    	createCommandPaletteTrigger();
     	if (ClientInfo.isMobile()) {
     		LayoutUtils.addSclass("mobile", this);
     		ClientInfo.onClientInfo(this, this::onClientInfo);
@@ -132,12 +142,43 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 	 */
 	protected void createSearchPanel() {
 		globalSearch = new GlobalSearch(new MenuSearchController(menuTreePanel.getMenuTree()));
-    	Component stub = getFellow("menuLookup");
-    	stub.getParent().insertBefore(globalSearch, stub);
-    	stub.detach();
-    	globalSearch.setId("menuLookup");
-    	globalSearch.setPlaceHolderText("Alt+G");
-    	globalSearch.setTooltipText("Alt+G");
+		Component stub = getFellow("menuLookup");
+		stub.getParent().insertBefore(globalSearch, stub);
+		stub.detach();
+		globalSearch.setId("menuLookup");
+		globalSearch.setPlaceHolderText("Alt+G");
+		globalSearch.setTooltipText("Alt+G");
+	}
+
+	/**
+	 * Create compact Command Palette trigger button alongside the menu button when enabled.
+	 */
+	protected void createCommandPaletteTrigger() {
+		commandPaletteEnabled = MSysConfig.getBooleanValue(
+				MSysConfig.ZK_COMMAND_PALETTE_ENABLED, true, Env.getAD_Client_ID(Env.getCtx()));
+		if (!commandPaletteEnabled || btnMenu == null || btnMenu.getParent() == null) {
+			return;
+		}
+		commandPaletteTrigger = new CommandPaletteTrigger(this::toggleCommandPalette);
+		commandPaletteTrigger.setId("commandPaletteButton");
+		btnMenu.getParent().insertBefore(commandPaletteTrigger, btnMenu.getNextSibling());
+	}
+
+	/**
+	 * Open or close the Unified Command Palette dialog.
+	 */
+	public void toggleCommandPalette() {
+		if (!commandPaletteEnabled) {
+			return;
+		}
+		if (commandPaletteDialog != null && commandPaletteDialog.isOpen()) {
+			commandPaletteDialog.closePalette();
+			return;
+		}
+		if (commandPaletteDialog == null) {
+			commandPaletteDialog = new CommandPaletteDialog(menuTreePanel.getMenuTree());
+		}
+		commandPaletteDialog.openPalette(getPage());
 	}
 
 	@Override
@@ -163,7 +204,11 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 		}else if (event instanceof KeyEvent)
 		{			
 			KeyEvent ke = (KeyEvent) event;
-			if (ke.getKeyCode() == 77) // alt+m for the menu
+			if (ke.isCtrlKey() && !ke.isAltKey() && ke.getKeyCode() == 75 && commandPaletteEnabled) // ctrl/cmd+k for command palette
+			{
+				toggleCommandPalette();
+			}
+			else if (ke.isAltKey() && !ke.isCtrlKey() && ke.getKeyCode() == 77) // alt+m for the menu
 			{
 				popMenu.open(btnMenu, "after_start");
 				popMenu.setFocus(true);
@@ -171,10 +216,15 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 			else if (ke.getKeyCode() == 27) // esc to close menu 
 			{ 
 				popMenu.close();
+				if (commandPaletteDialog != null && commandPaletteDialog.isOpen()) {
+					commandPaletteDialog.closePalette();
+				}
 			}
-			else if (ke.getKeyCode() == 71) // alt+g for the search 
+			else if (ke.isAltKey() && !ke.isCtrlKey() && ke.getKeyCode() == 71) // alt+g for global search
 			{ 
-				globalSearch.setFocus(true);
+				if (globalSearch != null) {
+					globalSearch.setFocus(true);
+				}
 			}
 		} else if(event.getName().equals(ZoomEvent.EVENT_NAME)) {
 			Clients.clearBusy();
@@ -216,6 +266,9 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 	 * Close popup for global search
 	 */
 	public void closeSearchPopup() {
+		if (commandPaletteDialog != null && commandPaletteDialog.isOpen()) {
+			commandPaletteDialog.closePalette();
+		}
 		Component c = getFellow("menuLookup");
 		if (c != null && c instanceof GlobalSearch)
 			((GlobalSearch)c).closePopup();

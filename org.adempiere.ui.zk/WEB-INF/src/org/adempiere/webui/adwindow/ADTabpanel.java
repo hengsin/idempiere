@@ -1033,6 +1033,36 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	}
 
 	/**
+	 * Find a {@link WButtonEditor} by column name across toolbar button editors and form editors.
+	 * @param columnName column name (e.g. {@code "DocAction"})
+	 * @return matching {@link WButtonEditor} or null if not found
+	 */
+	public WButtonEditor findButtonEditor(String columnName) {
+		if (Util.isEmpty(columnName, true)) {
+			return null;
+		}
+		for (WButtonEditor editor : toolbarButtonEditors) {
+			if (editor.getGridField() != null && columnName.equals(editor.getGridField().getColumnName())) {
+				return editor;
+			}
+		}
+		for (WEditor editor : editors) {
+			if (editor instanceof WButtonEditor be && be.getGridField() != null
+					&& columnName.equals(be.getGridField().getColumnName())) {
+				return be;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * @return unmodifiable view of tab toolbar process buttons
+	 */
+	public List<ToolbarProcessButton> getToolbarProcessButtons() {
+		return java.util.Collections.unmodifiableList(toolbarProcessButtons);
+	}
+
+	/**
 	 * load toolbar buttons from AD_ToolBarButton
 	 */
 	private void loadToolbarButtons() {

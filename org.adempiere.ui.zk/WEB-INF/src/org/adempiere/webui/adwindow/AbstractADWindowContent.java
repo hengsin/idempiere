@@ -3886,53 +3886,8 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		//	Show Document Action (Workflow) dialog
 		if (col.equals("DocAction"))
 		{
-			final WDocActionPanel win = new WDocActionPanel(adtabPanel.getGridTab());
-			if (win.getNumberOfOptions() == 0)
-			{
-				logger.info("DocAction - No Options");
-				return;
-			}
-			else
-			{
-				final int recordIdParam = record_ID;				
-				win.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
-					public void onEvent(Event event) throws Exception {
-						hideBusyMask();
-						focusToLastFocusEditor();
-						if (!win.isStartProcess()) {								
-							return;
-						}
-						
-						final Callback<Boolean> postCallback = new Callback<Boolean>() {
-							@Override
-							public void onCallback(Boolean result) {
-								if (result) {
-									WindowValidatorEvent event = new WindowValidatorEvent(adwindow, WindowValidatorEventType.AFTER_DOC_ACTION.getName());
-							    	WindowValidatorManager.getInstance().fireWindowValidatorEvent(event, null);
-								}
-							}
-						};
-				    	Callback<Boolean> preCallback = new Callback<Boolean>() {
-							@Override
-							public void onCallback(Boolean result) {
-								if (result) {
-									boolean startWOasking = true;
-									boolean isProcessMandatory = true;
-									executeButtonProcess(wButton, startWOasking, table_ID, recordIdParam, isProcessMandatory, postCallback);
-								}
-							}
-						};
-						
-						WindowValidatorEvent validatorEvent = new WindowValidatorEvent(adwindow, WindowValidatorEventType.BEFORE_DOC_ACTION.getName(), wButton);
-				    	WindowValidatorManager.getInstance().fireWindowValidatorEvent(validatorEvent, preCallback);						
-					}
-				});				
-				getComponent().getParent().appendChild(win);
-				showBusyMask(win);
-				LayoutUtils.openOverlappedWindow(getComponent(), win, "middle_center");
-				win.focus();
-				return;
-			}
+			openDocActionDialog(wButton, null);
+			return;
 		} // DocAction
 
 		//  Show Create From dialog 
@@ -4839,5 +4794,131 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 	 */
 	public void setLastFocusEditor(Component component) {
 		lastFocusEditor = component;
+	}
+
+	/**
+	 * @return currently active {@link IADTabpanel}, or null if none
+	 */
+	public IADTabpanel getActiveTabpanel() {
+		return adTabbox != null ? adTabbox.getSelectedTabpanel() : null;
+	}
+
+	/**
+	 * Locate the active tab's {@code DocAction} {@link IProcessButton}, checking both
+	 * toolbar button editors and tab field editors.
+	 * @return {@link IProcessButton} for {@code DocAction}, or null if unavailable
+	 */
+	public IProcessButton findDocActionButton() {
+		IADTabpanel tabpanel = getActiveTabpanel();
+		if (tabpanel instanceof ADTabpanel adTabpanel) {
+			return adTabpanel.findButtonEditor("DocAction");
+		}
+		if (tabpanel != null) {
+			for (org.zkoss.zul.Button btn : tabpanel.getToolbarButtons()) {
+				if ("DocAction".equals(btn.getId())
+						&& btn.getAttribute(WButtonEditor.EDITOR_ATTRIBUTE) instanceof IProcessButton pb) {
+					return pb;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Open {@link WDocActionPanel} for the active tab's {@code DocAction} button,
+	 * optionally pre-selecting a specific document action for user confirmation.
+	 * @param preselectedAction DocAction code (e.g. {@code "CO"}, {@code "VO"}), or null
+	 * @return true if the dialog was opened
+	 */
+	public boolean openDocActionDialog(String preselectedAction) {
+		IProcessButton wButton = findDocActionButton();
+		if (wButton == null) {
+			return false;
+		}
+		return openDocActionDialog(wButton, preselectedAction);
+	}
+
+	/**
+	 * Open {@link WDocActionPanel} for the given {@code DocAction} button,
+	 * optionally pre-selecting a specific document action for user confirmation.
+	 * @param wButton           DocAction {@link IProcessButton}
+	 * @param preselectedAction DocAction code (e.g. {@code "CO"}, {@code "VO"}), or null
+	 * @return true if the dialog was opened
+	 */
+	public boolean openDocActionDialog(final IProcessButton wButton, String preselectedAction) {
+		final IADTabpanel adtabPanel = getActiveTabpanel();
+		if (adtabPanel == null || wButton == null) {
+			return false;
+		}
+		final GridTab gridTab = adtabPanel.getGridTab();
+		final int table_ID = gridTab.getAD_Table_ID();
+		final int recordIdParam = gridTab.getRecord_ID();
+		if (recordIdParam == -1 && gridTab.getKeyColumnName().endsWith("_ID")) {
+			Dialog.error(curWindowNo, "SaveErrorRowNotFound");
+			return false;
+		}
+
+		final WDocActionPanel win = new WDocActionPanel(gridTab);
+		if (win.getNumberOfOptions() == 0) {
+			logger.info("DocAction - No Options");
+			return false;
+		}
+		if (!Util.isEmpty(preselectedAction, true)) {
+			win.setSelectedItem(preselectedAction);
+		}
+
+		win.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
+			public void onEvent(Event event) throws Exception {
+				hideBusyMask();
+				focusToLastFocusEditor();
+				if (!win.isStartProcess()) {
+					return;
+				}
+
+				final Callback<Boolean> postCallback = new Callback<Boolean>() {
+					@Override
+					public void onCallback(Boolean result) {
+						if (result) {
+							WindowValidatorEvent event = new WindowValidatorEvent(adwindow, WindowValidatorEventType.AFTER_DOC_ACTION.getName());
+							WindowValidatorManager.getInstance().fireWindowValidatorEvent(event, null);
+						}
+					}
+				};
+				Callback<Boolean> preCallback = new Callback<Boolean>() {
+					@Override
+					public void onCallback(Boolean result) {
+						if (result) {
+							boolean startWOasking = true;
+							boolean isProcessMandatory = true;
+							executeButtonProcess(wButton, startWOasking, table_ID, recordIdParam, isProcessMandatory, postCallback);
+						}
+					}
+				};
+
+				WindowValidatorEvent validatorEvent = new WindowValidatorEvent(adwindow, WindowValidatorEventType.BEFORE_DOC_ACTION.getName(), wButton);
+				WindowValidatorManager.getInstance().fireWindowValidatorEvent(validatorEvent, preCallback);
+			}
+		});
+		getComponent().getParent().appendChild(win);
+		showBusyMask(win);
+		LayoutUtils.openOverlappedWindow(getComponent(), win, "middle_center");
+		win.focus();
+		return true;
+	}
+
+	/**
+	 * Apply a saved {@link org.compiere.model.MUserQuery} to the currently active tab.
+	 * @param userQueryId AD_UserQuery_ID
+	 */
+	public void applyUserQuery(int userQueryId) {
+		if (userQueryId <= 0 || adTabbox == null || toolbar == null) {
+			return;
+		}
+		org.compiere.model.MUserQuery uq = new org.compiere.model.MUserQuery(ctx, userQueryId, null);
+		if (uq.getAD_UserQuery_ID() != userQueryId || !uq.isActive()) {
+			return;
+		}
+		toolbar.setSelectedUserQuery(uq);
+		doOnQueryChange();
 	}
 }
