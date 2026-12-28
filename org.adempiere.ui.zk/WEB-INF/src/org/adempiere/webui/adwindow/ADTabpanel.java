@@ -34,6 +34,7 @@ import org.adempiere.webui.AdempiereIdGenerator;
 import org.adempiere.webui.AdempiereWebUI;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.adwindow.view.SavedViewController;
 import org.adempiere.webui.apps.CalloutDialog;
 import org.adempiere.webui.component.Borderlayout;
 import org.adempiere.webui.component.Column;
@@ -228,6 +229,12 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
 	/** Panel for child tabs, south of {@link #formContainer} **/
 	private DetailPane detailPane;
+
+	/** Unified Saved Views controller (active on header tabs) */
+	private SavedViewController savedViewController;
+
+	/** East split region hosting RecordDetailDrawer on desktop */
+	private East drawerEast;
 
 	/** true if this ADTabpanel instance is own by detail pane **/
 	private boolean detailPaneMode;
@@ -517,6 +524,64 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
         listPanel.setVisible(false);
         listPanel.setWindowNo(windowNo);
         listPanel.setADWindowPanel(winPanel);
+
+		if (!detailPaneMode && gridTab.getTabLevel() == 0) {
+			Component formParent = form.getParent();
+			savedViewController = new SavedViewController(this, winPanel, listPanel, form, formParent);
+
+			// Wrap SavedView header, formContainer, and FloatingActionBar vertically
+			Vlayout shell = new Vlayout();
+			shell.setSpacing("0px");
+			shell.setSclass("adtab-saved-views-shell");
+			ZKUpdateUtil.setHflex(shell, "1");
+			ZKUpdateUtil.setVflex(shell, "1");
+
+			Component header = savedViewController.getHeaderComponent();
+			ZKUpdateUtil.setHflex((HtmlBasedComponent) header, "1");
+			ZKUpdateUtil.setVflex((HtmlBasedComponent) header, "0");
+			shell.appendChild(header);
+
+			formContainer.detach();
+			ZKUpdateUtil.setHflex(formContainer, "1");
+			ZKUpdateUtil.setVflex(formContainer, "1");
+			shell.appendChild(formContainer);
+
+			Component fab = savedViewController.getFloatingActionBar();
+			ZKUpdateUtil.setVflex((HtmlBasedComponent) fab, "0");
+			shell.appendChild(fab);
+
+			this.appendChild(shell);
+
+			// Mount rendererHost next to listPanel inside form's parent
+			Component rHost = savedViewController.getRendererHost();
+			ZKUpdateUtil.setHflex((HtmlBasedComponent) rHost, "1");
+			ZKUpdateUtil.setVflex((HtmlBasedComponent) rHost, "1");
+			rHost.setVisible(false);
+			formParent.appendChild(rHost);
+
+			// Mount detail drawer as resizable East split pane (desktop) or slide-over overlay (mobile)
+			if (ClientInfo.isMobile()) {
+				this.appendChild(savedViewController.getDetailDrawer());
+			} else {
+				drawerEast = new East();
+				drawerEast.setSclass("record-detail-drawer-east");
+				drawerEast.setSplittable(true);
+				drawerEast.setCollapsible(false);
+				drawerEast.setBorder("none");
+				drawerEast.setWidth("50%");
+				drawerEast.appendChild(savedViewController.getDetailDrawer());
+				drawerEast.setVisible(false);
+				formContainer.appendChild(drawerEast);
+			}
+
+			// Wire GridView selection & column filter events
+			listPanel.addEventListener(GridView.ON_SELECTION_CHANGED, ev -> savedViewController.notifySelectionChanged());
+			listPanel.addEventListener(GridView.ON_OPEN_COLUMN_FILTER, ev -> {
+				if (ev.getData() instanceof String colName) {
+					savedViewController.openFilterForColumn(colName);
+				}
+			});
+		}
 
     }
 
@@ -1968,7 +2033,15 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
 	@Override
 	public void switchRowPresentation() {
-		if (form.isVisible()) {
+		boolean switchingToMulti;
+		if (savedViewController != null && savedViewController.getDetailDrawer().isOpen()) {
+			savedViewController.closeDetailDrawer();
+			switchingToMulti = false;
+		} else {
+			switchingToMulti = form.isVisible();
+		}
+
+		if (switchingToMulti) {
 			form.setVisible(false);
 			((HtmlBasedComponent)form.getParent()).setStyle("");
 		} else {
@@ -1978,13 +2051,27 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		
 		setGroupTabboxVisibility();
 		
-		listPanel.setVisible(!form.isVisible());
-		if (listPanel.isVisible()) {
-			listPanel.refresh(gridTab);
-			listPanel.scrollToCurrentRow();
-			listPanel.invalidate();
+		if (savedViewController != null) {
+			if (switchingToMulti) {
+				savedViewController.getRendererHost().setVisible(true);
+				savedViewController.activateLayoutRenderer(savedViewController.getActiveLayout());
+			} else {
+				savedViewController.getRendererHost().setVisible(false);
+				listPanel.setVisible(false);
+				listPanel.deactivate();
+				if (drawerEast != null)
+					drawerEast.setVisible(false);
+				savedViewController.syncStatusBarInfoVisibility();
+			}
 		} else {
-			listPanel.deactivate();
+			listPanel.setVisible(!form.isVisible());
+			if (listPanel.isVisible()) {
+				listPanel.refresh(gridTab);
+				listPanel.scrollToCurrentRow();
+				listPanel.invalidate();
+			} else {
+				listPanel.deactivate();
+			}
 		}
 		
 		Events.sendEvent(this, new Event(ON_SWITCH_VIEW_EVENT, this));
@@ -2094,7 +2181,50 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
 	@Override
 	public boolean isGridView() {
+		if (savedViewController != null) {
+			if (savedViewController.getDetailDrawer().isOpen())
+				return true;
+			if (savedViewController.getRendererHost().isVisible())
+				return true;
+		}
 		return listPanel.isVisible();
+	}
+
+	/**
+	 * Get the {@link SavedViewController} attached to this header tab, or null for child tabs.
+	 * @return {@link SavedViewController} or null
+	 */
+	public SavedViewController getSavedViewController() {
+		return savedViewController;
+	}
+
+	/**
+	 * Deterministically switch this tab into multi-record / Grid view (never toggles back to Form).
+	 */
+	public void showGridView() {
+		if (savedViewController != null) {
+			if (savedViewController.getDetailDrawer().isOpen()) {
+				savedViewController.closeDetailDrawer();
+			}
+			form.setVisible(false);
+			((HtmlBasedComponent) form.getParent()).setStyle("");
+			setGroupTabboxVisibility();
+			savedViewController.getRendererHost().setVisible(true);
+			savedViewController.activateLayoutRenderer(savedViewController.getActiveLayout());
+			savedViewController.syncStatusBarInfoVisibility();
+			Events.sendEvent(this, new Event(ON_SWITCH_VIEW_EVENT, this));
+		} else if (!isGridView()) {
+			switchRowPresentation();
+		}
+	}
+
+	/**
+	 * Sync East split region visibility when desktop {@link org.adempiere.webui.adwindow.view.RecordDetailDrawer} opens/closes.
+	 */
+	public void setDrawerEastVisible(boolean visible) {
+		if (drawerEast != null) {
+			drawerEast.setVisible(visible);
+		}
 	}
 
 	@Override

@@ -27,6 +27,8 @@ import java.util.logging.Level;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Util;
+import org.idempiere.view.SavedViewConfig;
 
 /**
  *	User Query Model
@@ -47,6 +49,96 @@ public class MUserQuery extends X_AD_UserQuery
 	 *	@param AD_Tab_ID tab
 	 *	@return array of queries
 	 */
+	/**
+	 * Sharing scope for a saved view / user query.
+	 */
+	public enum ShareScope {
+		PRIVATE,
+		ROLE,
+		TENANT,
+		SYSTEM
+	}
+
+	/**
+	 * Resolve the default saved view for a tab with precedence:
+	 * User default -> Role default -> Tenant default -> System default.
+	 * @param ctx context
+	 * @param AD_Tab_ID tab ID
+	 * @return default {@link MUserQuery} or null
+	 */
+	public static MUserQuery getDefaultQuery(Properties ctx, int AD_Tab_ID)
+	{
+		if (AD_Tab_ID <= 0)
+			return null;
+		int AD_Client_ID = Env.getAD_Client_ID(ctx);
+		int AD_User_ID = Env.getAD_User_ID(ctx);
+		int AD_Role_ID = Env.getAD_Role_ID(ctx);
+
+		MUserQuery uq = new Query(ctx, Table_Name,
+				"AD_Client_ID=? AND AD_Tab_ID=? AND AD_User_ID=? AND IsDefault='Y'", null)
+				.setParameters(AD_Client_ID, AD_Tab_ID, AD_User_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("Name")
+				.first();
+		if (uq != null)
+			return uq;
+
+		uq = new Query(ctx, Table_Name,
+				"AD_Client_ID IN (0,?) AND AD_Tab_ID=? AND AD_User_ID IS NULL "
+				+ "AND (AD_Role_ID=? OR AD_Role_ID IN (SELECT Included_Role_ID FROM AD_Role_Included WHERE AD_Role_ID=? AND IsActive='Y')) "
+				+ "AND IsDefault='Y'", null)
+				.setParameters(AD_Client_ID, AD_Tab_ID, AD_Role_ID, AD_Role_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("AD_Client_ID DESC, Name")
+				.first();
+		if (uq != null)
+			return uq;
+
+		if (AD_Client_ID > 0) {
+			uq = new Query(ctx, Table_Name,
+					"AD_Client_ID=? AND AD_Tab_ID=? AND AD_User_ID IS NULL AND AD_Role_ID IS NULL AND IsDefault='Y'", null)
+					.setParameters(AD_Client_ID, AD_Tab_ID)
+					.setOnlyActiveRecords(true)
+					.setOrderBy("Name")
+					.first();
+			if (uq != null)
+				return uq;
+		}
+
+		return new Query(ctx, Table_Name,
+				"AD_Client_ID=0 AND AD_Tab_ID=? AND AD_User_ID IS NULL AND AD_Role_ID IS NULL AND IsDefault='Y'", null)
+				.setParameters(AD_Tab_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("Name")
+				.first();
+	}
+
+	/**
+	 * Get all active saved views accessible to the current user for an AD_InfoWindow.
+	 * @param ctx context
+	 * @param AD_InfoWindow_ID info window ID
+	 * @return array of saved views
+	 */
+	public static MUserQuery[] getForInfoWindow(Properties ctx, int AD_InfoWindow_ID)
+	{
+		if (AD_InfoWindow_ID <= 0)
+			return new MUserQuery[0];
+		int AD_Client_ID = Env.getAD_Client_ID(ctx);
+		int AD_User_ID = Env.getAD_User_ID(ctx);
+		int AD_Role_ID = Env.getAD_Role_ID(ctx);
+		String whereClause = "AD_InfoWindow_ID=? AND ("
+				+ "(AD_Client_ID=? AND AD_User_ID IN (0,?)) "
+				+ "OR (AD_Client_ID IN (0,?) AND AD_User_ID IS NULL AND AD_Role_ID IS NULL) "
+				+ "OR (AD_Client_ID IN (0,?) AND AD_User_ID IS NULL AND (AD_Role_ID=? OR AD_Role_ID IN (SELECT Included_Role_ID FROM AD_Role_Included WHERE AD_Role_ID=? AND IsActive='Y')))"
+				+ ")";
+		java.util.List<MUserQuery> list = new Query(ctx, Table_Name, whereClause, null)
+				.setParameters(AD_InfoWindow_ID, AD_Client_ID, AD_User_ID, AD_Client_ID, AD_Client_ID, AD_Role_ID, AD_Role_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("Name")
+				.list();
+		return list.toArray(new MUserQuery[0]);
+	}
+
 	public static MUserQuery[] get (Properties ctx, int AD_Tab_ID)
 	{
 		ArrayList<MUserQuery> list = getUserOnlyQueries(ctx, AD_Tab_ID);
@@ -340,7 +432,8 @@ public class MUserQuery extends X_AD_UserQuery
 				get_Value(COLUMNNAME_AD_User_ID) == null) //Cannot save privately (user-specific) an already existing global query
 			return false;
 
-		return !getCode().startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX);
+		String code = getCode();
+		return code == null || !code.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX);
 	}
 	
 	/**
@@ -352,7 +445,8 @@ public class MUserQuery extends X_AD_UserQuery
         		getAD_Client_ID() != Env.getAD_Client_ID(Env.getCtx())) //Cannot modify a query from another client (e.g. System) 
 			return false;
 
-		return !getCode().startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX);
+		String code = getCode();
+		return code == null || !code.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX);
 	}
 	
 	/**
@@ -374,6 +468,95 @@ public class MUserQuery extends X_AD_UserQuery
 				.first();
 	}	//	getDefaultQueriesForUserAndTab
 	
+	/**
+	 * Determine sharing scope of this saved view.
+	 * @return {@link ShareScope}
+	 */
+	public ShareScope getShareScope() {
+		if (get_Value(COLUMNNAME_AD_User_ID) != null && getAD_User_ID() > 0)
+			return ShareScope.PRIVATE;
+		if (get_Value(COLUMNNAME_AD_Role_ID) != null && getAD_Role_ID() > 0)
+			return ShareScope.ROLE;
+		if (getAD_Client_ID() == 0)
+			return ShareScope.SYSTEM;
+		return ShareScope.TENANT;
+	}
+
+	/**
+	 * Whether the current user can edit or overwrite this saved view in place.
+	 * @return true if editable by current user
+	 */
+	public boolean userCanEdit() {
+		ShareScope scope = getShareScope();
+		int currentClientId = Env.getAD_Client_ID(Env.getCtx());
+		int currentUserId = Env.getAD_User_ID(Env.getCtx());
+		if (scope == ShareScope.PRIVATE) {
+			return getAD_Client_ID() == currentClientId && getAD_User_ID() == currentUserId;
+		}
+		if (scope == ShareScope.SYSTEM) {
+			return currentClientId == 0 && Env.getAD_Role_ID(Env.getCtx()) == 0;
+		}
+		return getAD_Client_ID() == currentClientId
+				&& MRole.PREFERENCETYPE_Client.equals(MRole.getDefault().getPreferenceType());
+	}
+
+	/**
+	 * Whether the current role can share views to role or tenant scope.
+	 * @return true if allowed to share
+	 */
+	public boolean userCanShareToRoleOrTenant() {
+		return MRole.PREFERENCETYPE_Client.equals(MRole.getDefault().getPreferenceType())
+				|| (Env.getAD_Client_ID(Env.getCtx()) == 0 && Env.getAD_Role_ID(Env.getCtx()) == 0);
+	}
+
+	/**
+	 * Fork this saved view into a new private unsaved copy owned by the current user.
+	 * @param newName name for the forked view
+	 * @return new unsaved {@link MUserQuery} copy
+	 */
+	public MUserQuery forkForCurrentUser(String newName) {
+		MUserQuery copy = new MUserQuery(getCtx(), 0, get_TrxName());
+		copy.setName(newName);
+		copy.setDescription(getDescription());
+		copy.setAD_Tab_ID(getAD_Tab_ID());
+		copy.setAD_Window_ID(getAD_Window_ID());
+		copy.setAD_Table_ID(getAD_Table_ID());
+		if (getAD_InfoWindow_ID() > 0)
+			copy.setAD_InfoWindow_ID(getAD_InfoWindow_ID());
+		copy.setAD_User_ID(Env.getAD_User_ID(getCtx()));
+		copy.set_ValueOfColumn(COLUMNNAME_AD_Role_ID, null);
+		copy.setCode(getCode());
+		copy.setViewLayout(getEffectiveViewLayout());
+		copy.setViewConfig(getViewConfig());
+		copy.setIsDefault(false);
+		return copy;
+	}
+
+	/**
+	 * Get effective view layout identifier, defaulting to table.
+	 * @return layout key
+	 */
+	public String getEffectiveViewLayout() {
+		String layout = getViewLayout();
+		return !Util.isEmpty(layout, true) ? layout.trim().toLowerCase() : SavedViewConfig.LAYOUT_TABLE;
+	}
+
+	/**
+	 * Deserialize {@link SavedViewConfig} from ViewConfig JSON column.
+	 * @return {@link SavedViewConfig} (never null)
+	 */
+	public SavedViewConfig getSavedViewConfig() {
+		return SavedViewConfig.fromJson(getViewConfig());
+	}
+
+	/**
+	 * Serialize {@link SavedViewConfig} into ViewConfig JSON column.
+	 * @param config configuration object
+	 */
+	public void setSavedViewConfig(SavedViewConfig config) {
+		setViewConfig(config != null ? config.toJson() : null);
+	}
+
 	public boolean isShared() {
 		return getAD_User_ID() <= 0;
 	} // isShared

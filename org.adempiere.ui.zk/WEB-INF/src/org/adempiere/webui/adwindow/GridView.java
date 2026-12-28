@@ -80,6 +80,12 @@ import org.zkoss.zul.impl.CustomGridDataLoader;
  */
 public class GridView extends Vlayout implements EventListener<Event>, IdSpace, IFieldEditorContainer, StateChangeListener
 {
+	/** Event fired when row checkbox selection changes (used by FloatingActionBar). **/
+	public static final String ON_SELECTION_CHANGED = "onSavedViewSelectionChanged";
+
+	/** Event fired when user chooses "Filter by this column" from the column menu. **/
+	public static final String ON_OPEN_COLUMN_FILTER = "onOpenColumnFilter";
+
 	/** Event after the current row index has changed. **/
 	private static final String ON_POST_SELECTED_ROW_CHANGED_EVENT = "onPostSelectedRowChanged";
 
@@ -198,6 +204,9 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 	private String m_isAutoHideEmptyColumn;
 
 	private Menupopup gridColumnMenuPopup;
+
+	/** Optional per-view column layout override from SavedViewConfig */
+	private List<org.idempiere.view.SavedViewConfig.ColumnConfig> savedViewColumns;
 
 	/**
 	 * default constructor
@@ -414,9 +423,30 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 		columnWidthMap = new HashMap<Integer, String>();
 		GridField[] tmpFields = ((GridTable)tableModel).getFields();
 		MTabCustomization tabCustomization = MTabCustomization.get(Env.getCtx(), Env.getAD_User_ID(Env.getCtx()), gridTab.getAD_Tab_ID(), null);
-		isHasCustomizeData = tabCustomization != null && tabCustomization.getAD_Tab_Customization_ID() > 0 
-				&& tabCustomization.getCustom() != null && tabCustomization.getCustom().trim().length() > 0;
-		if (isHasCustomizeData) {
+		boolean hasSavedViewCols = savedViewColumns != null && !savedViewColumns.isEmpty();
+		isHasCustomizeData = hasSavedViewCols || (tabCustomization != null && tabCustomization.getAD_Tab_Customization_ID() > 0 
+				&& tabCustomization.getCustom() != null && tabCustomization.getCustom().trim().length() > 0);
+		if (hasSavedViewCols) {
+			List<GridField> fieldList = new ArrayList<GridField>();
+			for (org.idempiere.view.SavedViewConfig.ColumnConfig cc : savedViewColumns) {
+				if (!cc.isVisible())
+					continue;
+				for (GridField gridField : tmpFields) {
+					boolean match = (cc.getAdFieldId() > 0 && gridField.getAD_Field_ID() == cc.getAdFieldId())
+							|| (cc.getColumnName() != null && cc.getColumnName().equalsIgnoreCase(gridField.getColumnName()));
+					if (match) {
+						if ((gridField.isDisplayedGrid() || gridField.isDisplayed()) && !gridField.isToolbarOnlyButton()) {
+							fieldList.add(gridField);
+							if (!Util.isEmpty(cc.getWidth(), true))
+								columnWidthMap.put(gridField.getAD_Field_ID(), cc.getWidth());
+						}
+						break;
+					}
+				}
+			}
+			gridFields = fieldList.toArray(new GridField[0]);
+		} else if (tabCustomization != null && tabCustomization.getAD_Tab_Customization_ID() > 0 
+				&& tabCustomization.getCustom() != null && tabCustomization.getCustom().trim().length() > 0) {
 			String custom = tabCustomization.getCustom().trim();
 			String[] customComponent = custom.split(";");
 			String[] fieldIds = customComponent[0].split("[,]");
@@ -739,6 +769,18 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 		resetFrozenMenuItem.setIconSclass(Icon.getIconSclass(Icon.MAIL_REPLY));
 		resetFrozenMenuItem.addEventListener(Events.ON_CLICK, GridView.listener);
 		gridColumnMenuPopup.appendChild(resetFrozenMenuItem);
+
+		// setup filter by column menu
+		Menuitem filterColMenuItem = new Menuitem(Msg.getMsg(Env.getCtx(), "AddFilter"));
+		filterColMenuItem.setIconSclass("z-icon-filter");
+		filterColMenuItem.addEventListener(Events.ON_CLICK, ev -> {
+			org.zkoss.zul.Column col = (org.zkoss.zul.Column) gridColumnMenuPopup.getAttribute(ATTR_NAME_CONTEXT_MENU_COLUMN);
+			if (col != null && col.getAttribute(GRID_VIEW_GRID_FIELD_INDEX) instanceof Integer idx
+					&& gridFields != null && idx >= 0 && idx < gridFields.length) {
+				Events.postEvent(new Event(ON_OPEN_COLUMN_FILTER, this, gridFields[idx].getColumnName()));
+			}
+		});
+		gridColumnMenuPopup.appendChild(filterColMenuItem);
 		
 		Map<Integer, String> colnames = new HashMap<Integer, String>();
 		int index = 0;
@@ -1081,12 +1123,14 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 				listModel.setPage(pgNo);
 				onSelectedRowChange(0);
 				gridTab.clearSelection();
+				Events.postEvent(new Event(ON_SELECTION_CHANGED, this));
 				invalidateGridView();
 			}
 		}
 		else if (event.getTarget() == selectAll)
 		{
 			toggleSelectionForAll(selectAll.isChecked());
+			Events.postEvent(new Event(ON_SELECTION_CHANGED, this));
 		}
 		else if (event.getName().equals("onSelectRow"))
 		{
@@ -1106,6 +1150,7 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 				if (selectAll.isChecked())
 					selectAll.setChecked(false);
 			}
+			Events.postEvent(new Event(ON_SELECTION_CHANGED, this));
 		}
 		else if (event.getName().equals("onCustomizeGrid"))
 		{
@@ -1527,6 +1572,17 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 		windowPanel = winPanel;
 		if (renderer != null)
 			renderer.setADWindowPanel(windowPanel);
+	}
+
+	/**
+	 * Apply per-view column layout overrides from {@link org.idempiere.view.SavedViewConfig}.
+	 * Pass {@code null} or empty list to revert to {@link MTabCustomization} / AD defaults.
+	 */
+	public void applySavedViewColumns(List<org.idempiere.view.SavedViewConfig.ColumnConfig> columns) {
+		this.savedViewColumns = columns;
+		if (init) {
+			reInit();
+		}
 	}
 
 	/**

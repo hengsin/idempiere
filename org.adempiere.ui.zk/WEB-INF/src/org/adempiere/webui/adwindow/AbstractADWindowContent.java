@@ -230,6 +230,9 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 	/** true if user press new button at find window */
 	private boolean m_findCreateNew;
 
+	/** true when initial load is deferred for a high-volume tab */
+	private boolean m_highVolumeDeferred;
+
 	/** true when initial query for first tab is running */
 	private boolean m_queryInitiating;
 
@@ -716,6 +719,8 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 	 * @param result query result
 	 */
 	private void initQueryOnNew(MQuery result) {
+		if (m_highVolumeDeferred)
+			return;
 		GridTab curTab = adTabbox.getSelectedGridTab();
 		boolean onNew = false;
 		if (curTab.isHighVolume() && m_findCreateNew)
@@ -895,6 +900,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
      */
     private void initialQuery(final MQuery query, GridTab mTab, final Callback<MQuery> callback)
     {
+        m_highVolumeDeferred = false;
         // We have a (Zoom) query
         if (query != null && query.isActive())
         {
@@ -911,6 +917,30 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
         {
         	params = Env.mergeParameters(preParseWhere, where.toString(), extendedFilter.parameters().toArray(), params.toArray());
         }
+        // Check default Saved View when no explicit incoming query (e.g. ZoomAcross) was provided
+        if (query == null && mTab.getTabLevel() == 0) {
+            org.compiere.model.MUserQuery defaultView = org.compiere.model.MUserQuery.getDefaultQuery(ctx, mTab.getAD_Tab_ID());
+            if (defaultView != null) {
+                try {
+                    org.idempiere.view.FilterGroup fg = org.idempiere.view.SavedViewQueryCompiler.parseUserQuery(defaultView, null);
+                    MQuery compiled = org.idempiere.view.SavedViewQueryCompiler.compileToMQuery(
+                            ctx, mTab.getTableName(), fg, null, mTab.getFields(), null);
+                    callback.onCallback(compiled);
+                    Events.echoEvent("onApplyDefaultSavedView", getComponent(), defaultView);
+                    getComponent().addEventListener("onApplyDefaultSavedView", ev -> {
+                        if (ev.getData() instanceof org.compiere.model.MUserQuery uq
+                                && adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
+                                && adtp.getSavedViewController() != null) {
+                            adtp.getSavedViewController().selectSavedView(uq);
+                        }
+                    });
+                    return;
+                } catch (Exception ex) {
+                    logger.log(Level.WARNING, "Failed to apply default Saved View: " + ex.getMessage(), ex);
+                }
+            }
+        }
+
         // Query automatically if high volume and no query
         boolean require = mTab.isHighVolume();
         if (!require && !m_onlyCurrentRows) // No Trx Window
@@ -930,59 +960,39 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
             }
             //
             int no = getRecordCount(mTab, where, params);
-            // show find dialog if count timeout/exception
+            // show deferred prompt if count timeout/exception
             require = no == -1 ? true : mTab.isQueryRequire(no);
         }
         
-        // Show find window (if required)
+        // High Volume / deferred initial load: open directly into Unified Saved Views prompt state
         if (require)
         {
         	m_findCancelled = false;
         	m_findCreateNew = false;
-            GridField[] findFields = mTab.getFields();
-            
-            FindWindow findWindow = Extensions.getFindWindow(curWindowNo, 0, title, mTab.getAD_Table_ID(), mTab.getTableName(), new SQLFragment(where.toString(), params), findFields, 10, mTab.getAD_Tab_ID(), this);
-            
-           	tabFindWindowHashMap.put(mTab, findWindow);
-            setupEmbeddedFindwindow(findWindow);
-            if (findWindow.initialize())
-            {
-	        	findWindow.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
-					@Override
-					public void onEvent(Event event) throws Exception {
-						if (!findWindow.isCancel())
-			            {
-			            	m_findCreateNew = findWindow.isCreateNew();
-			            	MQuery result = findWindow.getQuery();
-			            	callback.onCallback(result);
-			            	EventListener<? extends Event> listener = findWindow.getEventListeners(DialogEvents.ON_WINDOW_CLOSE).iterator().next();
-			            	findWindow.removeEventListener(DialogEvents.ON_WINDOW_CLOSE, listener);
-			            	adTabbox.getSelectedTabpanel().onAfterFind();
-			            }
-			            else
-			            {
-			            	m_findCancelled = true;
-			            	callback.onCallback(null);
-			            }
-					}
-				});	        	
-	        	getComponent().addEventListener("onInitialQuery", new EventListener<Event>() {
-					@Override
-					public void onEvent(Event event) throws Exception {
-						if (findWindow.getParent() != getComponent().getParent())
-							getComponent().getParent().appendChild(findWindow);
-						LayoutUtils.openEmbeddedWindow(getComponent().getParent(), findWindow, "overlap");						
-					}
-				});
-	        	Events.echoEvent("onInitialQuery", getComponent(), null);
-            }
-            else
-            {
-            	callback.onCallback(query);
-            }
+        	m_highVolumeDeferred = true;
+            MQuery emptyQuery = new MQuery(mTab.getTableName());
+            emptyQuery.addRestriction("1=2");
+            callback.onCallback(emptyQuery);
+            getComponent().addEventListener("onHighVolumeDeferred", ev -> {
+                if (adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
+                        && adtp.getSavedViewController() != null) {
+                    adtp.getSavedViewController().enterHighVolumePromptState();
+                }
+            });
+            Events.echoEvent("onHighVolumeDeferred", getComponent(), null);
         }
         else
         {
+            if (query != null && query.isActive()) {
+                getComponent().addEventListener("onSyncIncomingQuery", ev -> {
+                    if (ev.getData() instanceof MQuery mq
+                            && adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
+                            && adtp.getSavedViewController() != null) {
+                        adtp.getSavedViewController().syncIncomingQuery(mq);
+                    }
+                });
+                Events.echoEvent("onSyncIncomingQuery", getComponent(), query);
+            }
         	callback.onCallback(query);
         }
     } // initialQuery
@@ -1036,6 +1046,14 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		findWindow.setZindex(1000);
 		findWindow.setSizable(false);
 		findWindow.setContentStyle("background-color: #fff; width: 99%; margin: auto;");
+	}
+
+	public boolean isHighVolumeDeferred() {
+		return m_highVolumeDeferred;
+	}
+
+	public void setHighVolumeDeferred(boolean deferred) {
+		this.m_highVolumeDeferred = deferred;
 	}
 
 	/**
@@ -1917,7 +1935,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		}
 		else
 		{
-			if (adTabbox.getSelectedGridTab().getRowCount() == 0 && Env.isAutoNew(ctx, getWindowNo()))
+			if (!m_highVolumeDeferred && adTabbox.getSelectedGridTab().getRowCount() == 0 && Env.isAutoNew(ctx, getWindowNo()))
 			{
 				onNew();
 			}
@@ -2302,6 +2320,10 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 	        if (trxInfo == null)
 	        	trxInfo = "";
             statusBar.setInfo(trxInfo);
+            boolean hideInfoLine = adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
+                    && adtp.getSavedViewController() != null
+                    && adtp.getSavedViewController().isGroupedTableWithoutDrawer();
+            statusBar.setInfoVisible(!hideInfoLine);
 	        SessionManager.getAppDesktop().updateHelpQuickInfo(gt);
         }
 
@@ -2743,11 +2765,16 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     }
 
     /**
-     * Show find window
+     * Focus inline Quick Search (or delegate to Unified Saved Views) instead of modal FindWindow.
      */
 	private void doOnFind() {
-		//  Gets Fields from AD_Field_v
-        GridField[] findFields = adTabbox.getSelectedGridTab().getFields();
+		IADTabpanel selected = adTabbox.getSelectedTabpanel();
+		if (selected instanceof ADTabpanel adtp && adtp.getSavedViewController() != null) {
+			adtp.getSavedViewController().toggleSearchDrawer();
+			return;
+		}
+		// Fallback for tabs without SavedViewController (e.g. child/detail tabs)
+		GridField[] findFields = adTabbox.getSelectedGridTab().getFields();
         if (!isCurrentFindWindowValid()) {
         	if (!getFindWindow(findFields))
         		return;

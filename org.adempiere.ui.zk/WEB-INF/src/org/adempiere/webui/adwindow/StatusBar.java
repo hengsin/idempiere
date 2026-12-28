@@ -143,6 +143,15 @@ public class StatusBar extends Panel implements EventListener<Event>
 	}	//	setInfo
 
 	/**
+	 * Show or hide the right-hand record info line (AD_StatusLine).
+	 * @param visible true to show
+	 */
+	public void setInfoVisible(boolean visible)
+	{
+		east.setVisible(visible);
+	}
+
+	/**
 	 * Call {@link #setStatusLine(String, boolean, ProcessInfoLog[])}.
      * @param text
      */

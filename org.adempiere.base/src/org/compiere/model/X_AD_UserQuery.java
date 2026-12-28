@@ -23,7 +23,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_UserQuery
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_UserQuery")
 public class X_AD_UserQuery extends PO implements I_AD_UserQuery, I_Persistent
 {
@@ -31,7 +31,7 @@ public class X_AD_UserQuery extends PO implements I_AD_UserQuery, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261228L;
 
     /** Standard Constructor */
     public X_AD_UserQuery (Properties ctx, int AD_UserQuery_ID, String trxName)
@@ -116,6 +116,35 @@ public class X_AD_UserQuery extends PO implements I_AD_UserQuery, I_Persistent
         .append(get_ID()).append(",Name=").append(getName()).append("]");
       return sb.toString();
     }
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoWindow getAD_InfoWindow() throws RuntimeException
+	{
+		return (org.compiere.model.I_AD_InfoWindow)MTable.get(getCtx(), org.compiere.model.I_AD_InfoWindow.Table_ID)
+			.getPO(getAD_InfoWindow_ID(), get_TrxName());
+	}
+
+	/** Set Info Window.
+		@param AD_InfoWindow_ID Info and search/select Window
+	*/
+	public void setAD_InfoWindow_ID (int AD_InfoWindow_ID)
+	{
+		if (AD_InfoWindow_ID < 1)
+			set_Value (COLUMNNAME_AD_InfoWindow_ID, null);
+		else
+			set_Value (COLUMNNAME_AD_InfoWindow_ID, Integer.valueOf(AD_InfoWindow_ID));
+	}
+
+	/** Get Info Window.
+		@return Info and search/select Window
+	  */
+	public int getAD_InfoWindow_ID()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_AD_InfoWindow_ID);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
+	}
 
 	@Deprecated(since="13") // use better methods with cache
 	public org.compiere.model.I_AD_Role getAD_Role() throws RuntimeException
@@ -377,4 +406,36 @@ public class X_AD_UserQuery extends PO implements I_AD_UserQuery, I_Persistent
     {
         return new KeyNamePair(get_ID(), getName());
     }
+
+	/** Set View Configuration.
+		@param ViewConfig JSON configuration for saved view (columns, sort, grouping, layout options, filter tree)
+	*/
+	public void setViewConfig (String ViewConfig)
+	{
+		set_Value (COLUMNNAME_ViewConfig, ViewConfig);
+	}
+
+	/** Get View Configuration.
+		@return JSON configuration for saved view (columns, sort, grouping, layout options, filter tree)
+	  */
+	public String getViewConfig()
+	{
+		return (String)get_Value(COLUMNNAME_ViewConfig);
+	}
+
+	/** Set View Layout.
+		@param ViewLayout Layout renderer identifier for saved view (e.g. table, kanban, calendar)
+	*/
+	public void setViewLayout (String ViewLayout)
+	{
+		set_Value (COLUMNNAME_ViewLayout, ViewLayout);
+	}
+
+	/** Get View Layout.
+		@return Layout renderer identifier for saved view (e.g. table, kanban, calendar)
+	  */
+	public String getViewLayout()
+	{
+		return (String)get_Value(COLUMNNAME_ViewLayout);
+	}
 }

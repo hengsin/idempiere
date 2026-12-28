@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_UserQuery
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_UserQuery 
 {
@@ -48,6 +48,22 @@ public interface I_AD_UserQuery
 	  * Tenant for this installation.
 	  */
 	public int getAD_Client_ID();
+
+    /** Column name AD_InfoWindow_ID */
+    public static final String COLUMNNAME_AD_InfoWindow_ID = "AD_InfoWindow_ID";
+
+	/** Set Info Window.
+	  * Info and search/select Window
+	  */
+	public void setAD_InfoWindow_ID (int AD_InfoWindow_ID);
+
+	/** Get Info Window.
+	  * Info and search/select Window
+	  */
+	public int getAD_InfoWindow_ID();
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoWindow getAD_InfoWindow() throws RuntimeException;
 
     /** Column name AD_Org_ID */
     public static final String COLUMNNAME_AD_Org_ID = "AD_Org_ID";
@@ -260,4 +276,30 @@ public interface I_AD_UserQuery
 	  * User who updated this records
 	  */
 	public int getUpdatedBy();
+
+    /** Column name ViewConfig */
+    public static final String COLUMNNAME_ViewConfig = "ViewConfig";
+
+	/** Set View Configuration.
+	  * JSON configuration for saved view (columns, sort, grouping, layout options, filter tree)
+	  */
+	public void setViewConfig (String ViewConfig);
+
+	/** Get View Configuration.
+	  * JSON configuration for saved view (columns, sort, grouping, layout options, filter tree)
+	  */
+	public String getViewConfig();
+
+    /** Column name ViewLayout */
+    public static final String COLUMNNAME_ViewLayout = "ViewLayout";
+
+	/** Set View Layout.
+	  * Layout renderer identifier for saved view (e.g. table, kanban, calendar)
+	  */
+	public void setViewLayout (String ViewLayout);
+
+	/** Get View Layout.
+	  * Layout renderer identifier for saved view (e.g. table, kanban, calendar)
+	  */
+	public String getViewLayout();
 }

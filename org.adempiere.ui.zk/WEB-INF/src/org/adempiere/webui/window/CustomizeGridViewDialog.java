@@ -151,7 +151,12 @@ public class CustomizeGridViewDialog extends Window {
 	 * @param callback
 	 */
 	public static void onCustomize(ADTabpanel tabPanel, Callback<Boolean> callback) {
+		if (!tabPanel.getGridView().isInit() || tabPanel.getGridView().getListbox().getColumns() == null) {
+			tabPanel.getGridView().init(tabPanel.getGridTab());
+		}
 		Columns columns = tabPanel.getGridView().getListbox().getColumns();
+		if (columns == null)
+			return;
 		List<Component> columnList = columns.getChildren();
 		GridField[] fields = tabPanel.getGridView().getFields();
 		Map<Integer, String> columnsWidth = new HashMap<Integer, String>();

@@ -392,8 +392,10 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
             				this.appendChild(new Separator("vertical"));
             			}
         			}
-        		} else if (button.isSearchQueryComponent())
-    		        this.appendChild(fQueryName); 
+        		} else if (button.isSearchQueryComponent()) {
+    		        // Superseded by SavedViewBar in header tabs; keep fQueryName instantiated for API compatibility
+    		        fQueryName.setVisible(false);
+        		}
         	}
         }
         if (!ClientInfo.isMobile() && overflows.size() > 0) {

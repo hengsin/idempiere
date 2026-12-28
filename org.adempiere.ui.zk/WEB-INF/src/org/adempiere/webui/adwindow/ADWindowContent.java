@@ -159,6 +159,15 @@ public class ADWindowContent extends AbstractADWindowContent
     				}
     			}
     		}
+    		//Ctrl+Shift+F -> toggle inline Advanced Query Builder
+    		else if (keyEvent.getKeyCode() == 70 && keyEvent.isCtrlKey() && keyEvent.isShiftKey()
+    				&& this.getComponent().getParent().isVisible()) {
+    			IADTabpanel panel = adTabbox.getSelectedTabpanel();
+    			if (panel instanceof ADTabpanel adtp && adtp.getSavedViewController() != null) {
+    				adtp.getSavedViewController().toggleAdvancedBuilder();
+    				keyEvent.stopPropagation();
+    			}
+    		}
     	}
     	else if (event.getName().equals(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT)) {
     		SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Tab, adTabbox.getSelectedGridTab().getAD_Tab_ID());
