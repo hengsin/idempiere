@@ -159,8 +159,8 @@ public class RecentItemsCommandProvider implements ICommandProvider {
 				results.add(CommandItem.builder("rec:menu:" + menuId, label, CommandCategory.RECENT,
 								new CommandAction.OpenMenu(menuId))
 						.subtitle(menu.get_Translation(MMenu.COLUMNNAME_Description))
-						.badge(isActionInfo ? "Process" : menuBadge(menu.getAction()))
-						.iconSclass(isActionInfo ? Icon.getIconSclass(Icon.PROCESS) : menuIcon(menu.getAction()))
+						.badge(isActionInfo ? "Form" : menuBadge(menu.getAction()))
+						.iconSclass(isActionInfo ? Icon.getIconSclass(Icon.FORM) : menuIcon(menu.getAction()))
 						.score(50 - count)
 						.build());
 			}

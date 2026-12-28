@@ -340,7 +340,7 @@ public class MenuActionCommandProvider implements ICommandProvider {
 		}
 		boolean isActionInfo = "info".equals(type)
 				&& RelatedWindowItemsCommandProvider.hasInfoProcesses(menu.getAD_InfoWindow_ID());
-		String effectiveType = isActionInfo ? "process" : (type != null ? type : "window");
+		String effectiveType = isActionInfo ? "form" : (type != null ? type : "window");
 		return new MenuEntry(menuId, label, desc, effectiveType,
 				windowId, canCreateNew, iconForType(effectiveType));
 	}

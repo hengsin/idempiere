@@ -23,9 +23,11 @@ package org.idempiere.ui.zk.command;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -98,6 +100,9 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 	private static final long ASYNC_TIER1_DEBOUNCE_MS = 200L;
 	private static final long ASYNC_AI_DEBOUNCE_MS = 350L;
 	private static final int AI_AUTO_FALLBACK_SCORE_THRESHOLD = CommandFuzzyMatcher.SCORE_SUBSTRING;
+	private static final int CONTEXTUAL_ZERO_QUERY_LIMIT = 10;
+	private static final int RELATED_ZERO_QUERY_LIMIT = 8;
+	private static final String EXPAND_ID_PREFIX = "cmd:expand:";
 
 	private static final String Z_ICON_STAR = "z-icon-star";
 	private static final String Z_ICON_STAR_O = "z-icon-star-o";
@@ -127,6 +132,8 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 	private final List<CommandItem> aiItems = new ArrayList<>();
 	private final List<CommandItem> renderedItems = new ArrayList<>();
 	private final List<Div> renderedRows = new ArrayList<>();
+	private final Set<CommandCategory> expandedCategories = EnumSet.noneOf(CommandCategory.class);
+	private final Map<CommandCategory, String> firstHiddenIds = new EnumMap<>(CommandCategory.class);
 	private int activeIndex = -1;
 
 	private volatile ScheduledFuture<?> pendingTier1Future;
@@ -305,6 +312,7 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 		rebuildScopePills();
 		selectedScope = CommandScope.ACTIONS;
 		effectiveScope = CommandScope.ACTIONS;
+		expandedCategories.clear();
 
 		if (getPage() != page) {
 			setPage(page);
@@ -766,6 +774,7 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 		resultsBody.getChildren().clear();
 		renderedItems.clear();
 		renderedRows.clear();
+		firstHiddenIds.clear();
 		activeIndex = -1;
 
 		Map<CommandCategory, List<CommandItem>> grouped = new EnumMap<>(CommandCategory.class);
@@ -788,6 +797,7 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 		}
 
 		String activeWindowName = lastContext != null ? lastContext.getActiveWindowName() : null;
+		boolean zeroQuery = lastContext != null && Util.isEmpty(lastContext.getQuery(), true);
 		int newActiveIndex = -1;
 
 		for (CommandCategory cat : CommandCategory.values()) {
@@ -799,19 +809,48 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 			if (cat == CommandCategory.RELATED && !Util.isEmpty(activeWindowName, true)) {
 				headerLabel = headerLabel + " — " + activeWindowName;
 			}
+
+			int zeroLimit = zeroQuery ? zeroQueryLimitForCategory(cat) : 0;
+			boolean collapsible = zeroLimit > 0 && group.size() > zeroLimit;
+			boolean expanded = !collapsible || expandedCategories.contains(cat);
+			List<CommandItem> visibleGroup = expanded ? group : group.subList(0, zeroLimit);
+
 			Div header = new Div();
 			header.setSclass("command-palette-group-header");
 			header.setClientAttribute("role", "presentation");
 			header.appendChild(new Label(headerLabel));
 			resultsBody.appendChild(header);
 
-			for (CommandItem item : group) {
+			for (CommandItem item : visibleGroup) {
 				int rowIdx = renderedItems.size();
 				Div row = createResultRow(item, rowIdx);
 				renderedItems.add(item);
 				renderedRows.add(row);
 				resultsBody.appendChild(row);
 				if (previousActiveId != null && previousActiveId.equals(item.getId())) {
+					newActiveIndex = rowIdx;
+				}
+			}
+
+			if (collapsible && !expanded) {
+				int hiddenCount = group.size() - zeroLimit;
+				firstHiddenIds.put(cat, group.get(zeroLimit).getId());
+				String moreLabel = hiddenCount + " " + CommandPaletteMessages.get("More", "more").toLowerCase() + "...";
+				CommandItem moreItem = CommandItem.builder(
+								EXPAND_ID_PREFIX + cat.name(),
+								moreLabel,
+								cat,
+								new CommandAction.CustomAction(() -> { }))
+						.iconSclass("z-icon-ellipsis-h")
+						.score(-1)
+						.build();
+				int rowIdx = renderedItems.size();
+				Div moreRow = createResultRow(moreItem, rowIdx);
+				moreRow.addSclass("command-palette-more-row");
+				renderedItems.add(moreItem);
+				renderedRows.add(moreRow);
+				resultsBody.appendChild(moreRow);
+				if (previousActiveId != null && previousActiveId.equals(moreItem.getId())) {
 					newActiveIndex = rowIdx;
 				}
 			}
@@ -827,6 +866,16 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 				? CommandPaletteMessages.get("CommandPaletteNoResults", "No matching commands or records")
 				: renderedItems.size() + " results available" + (activeAsyncCount > 0 ? ", loading more..." : "");
 		liveRegion.setValue(status);
+	}
+
+	private int zeroQueryLimitForCategory(CommandCategory cat) {
+		if (cat == CommandCategory.CONTEXTUAL) {
+			return CONTEXTUAL_ZERO_QUERY_LIMIT;
+		}
+		if (cat == CommandCategory.RELATED) {
+			return RELATED_ZERO_QUERY_LIMIT;
+		}
+		return 0;
 	}
 
 	private void renderEmptyState() {
@@ -989,6 +1038,21 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 		return line;
 	}
 
+	private void expandCategory(CommandCategory cat) {
+		String focusId = firstHiddenIds.get(cat);
+		expandedCategories.add(cat);
+		renderMergedResults();
+		if (focusId != null) {
+			for (int i = 0; i < renderedItems.size(); i++) {
+				if (focusId.equals(renderedItems.get(i).getId())) {
+					setActiveIndex(i, true);
+					break;
+				}
+			}
+		}
+		inputBox.focus();
+	}
+
 	private void toggleFavorite(int menuNodeId, ToolBarButton starBtn) {
 		FavouriteController favController = FavouriteController.getInstance(Executions.getCurrent().getSession());
 		if (favController.hasNode(menuNodeId)) {
@@ -1058,9 +1122,14 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 			curr.addSclass("active");
 			curr.setClientAttribute("aria-selected", "true");
 			inputBox.setClientAttribute("aria-activedescendant", curr.getUuid());
-			String scrollJs = scrollIntoView
-					? "var row=jq('#" + curr.getUuid() + "')[0];if(row&&row.scrollIntoView){row.scrollIntoView({block:'nearest'});}"
-					: "";
+			String scrollJs = "";
+			if (scrollIntoView) {
+				if (index == 0) {
+					scrollJs = "var list=jq('#" + resultsBody.getUuid() + "')[0];if(list){list.scrollTop=0;}";
+				} else {
+					scrollJs = "var row=jq('#" + curr.getUuid() + "')[0];if(row&&row.scrollIntoView){row.scrollIntoView({block:'nearest'});}";
+				}
+			}
 			Clients.evalJavaScript("(function(){var el=jq('#" + inputBox.getUuid()
 					+ "')[0];if(el){el.setAttribute('aria-activedescendant','" + curr.getUuid() + "');}"
 					+ scrollJs + "})();");
@@ -1076,6 +1145,10 @@ public class CommandPaletteDialog extends Div implements EventListener<Event> {
 	}
 
 	private void executeItem(CommandItem item, boolean secondary) {
+		if (item.getId() != null && item.getId().startsWith(EXPAND_ID_PREFIX)) {
+			expandCategory(item.getCategory());
+			return;
+		}
 		CommandAction action = (secondary && item.getSecondaryAction() != null)
 				? item.getSecondaryAction()
 				: item.getAction();

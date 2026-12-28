@@ -154,6 +154,8 @@
 	flex: 1;
 	overflow-y: auto;
 	padding: 6px 0;
+	scroll-padding-top: 34px;
+	scroll-padding-bottom: 6px;
 	min-height: 120px;
 	max-height: 54vh;
 }
@@ -168,6 +170,21 @@
 	position: sticky;
 	top: 0;
 	z-index: 1;
+}
+.command-palette-more-row {
+	padding: 6px 14px;
+}
+.command-palette-more-row .command-palette-item-icon,
+.command-palette-more-row .command-palette-item-title {
+	color: #64748b;
+	font-size: 12px;
+	font-weight: 400;
+}
+.command-palette-more-row:hover .command-palette-item-icon,
+.command-palette-more-row:hover .command-palette-item-title,
+.command-palette-more-row.active .command-palette-item-icon,
+.command-palette-more-row.active .command-palette-item-title {
+	color: #0369a1;
 }
 .command-palette-item {
 	padding: 8px 14px;

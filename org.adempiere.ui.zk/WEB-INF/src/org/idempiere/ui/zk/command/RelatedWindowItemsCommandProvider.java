@@ -69,7 +69,6 @@ import org.idempiere.ui.command.ICommandProvider;
 public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 
 	private static final CLogger log = CLogger.getCLogger(RelatedWindowItemsCommandProvider.class);
-	private static final int ZERO_QUERY_LIMIT = 6;
 
 	private static final CCache<String, List<RelatedEntry>> s_cache =
 			new CCache<>(null, "CommandPaletteRelatedItems", 100, 15, false);
@@ -137,10 +136,6 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 		}
 
 		results.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-		if (zeroQuery && (context.getScope() == CommandScope.ALL || context.getScope() == CommandScope.ACTIONS)
-				&& results.size() > ZERO_QUERY_LIMIT) {
-			return results.subList(0, ZERO_QUERY_LIMIT);
-		}
 		return results;
 	}
 
@@ -156,15 +151,16 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 		Map<String, RelatedEntry> dedup = new LinkedHashMap<>();
 		Set<Integer> discoveredProcessIds = new HashSet<>();
 		Set<Integer> discoveredFormIds = new HashSet<>();
+		Set<Integer> discoveredInfoIds = new HashSet<>();
 
 		// 1. Windows & nodes from active workflows linked to this window or table
-		loadWorkflowRelated(ctx, role, windowId, tableId, dedup, discoveredProcessIds, discoveredFormIds);
+		loadWorkflowRelated(ctx, role, windowId, tableId, dedup, discoveredProcessIds, discoveredFormIds, discoveredInfoIds);
 
 		// 2. Info Windows linked to first tab's table or active window
-		loadInfoWindows(ctx, role, windowId, tableId, tableName, dedup);
+		loadInfoWindows(ctx, role, windowId, tableId, tableName, dedup, discoveredInfoIds);
 
-		// 3. Standalone Reports & Processes linked to first tab's table
-		loadTableProcesses(ctx, role, windowId, tableId, tableName, dedup, discoveredProcessIds, discoveredFormIds);
+		// 3. Standalone Reports & Processes linked to first tab's table or discovered info windows
+		loadTableProcesses(ctx, role, windowId, tableId, tableName, dedup, discoveredProcessIds, discoveredFormIds, discoveredInfoIds);
 
 		// 4. Charts with an active datasource on first tab's table
 		loadCharts(ctx, role, tableId, dedup);
@@ -176,7 +172,7 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 	}
 
 	private void loadWorkflowRelated(Properties ctx, MRole role, int windowId, int tableId,
-			Map<String, RelatedEntry> dedup, Set<Integer> processIds, Set<Integer> formIds) {
+			Map<String, RelatedEntry> dedup, Set<Integer> processIds, Set<Integer> formIds, Set<Integer> infoIds) {
 		String sql = "SELECT DISTINCT w.AD_Workflow_ID, n.AD_Window_ID, n.AD_Form_ID, n.AD_InfoWindow_ID, n.AD_Process_ID "
 				+ "FROM AD_Workflow w "
 				+ "JOIN AD_WF_Node n ON (n.AD_Workflow_ID = w.AD_Workflow_ID AND n.IsActive='Y') "
@@ -220,7 +216,7 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 					formIds.add(relFormId);
 				}
 				if (relInfoId > 0) {
-					addInfoWindowIfAccessible(ctx, role, relInfoId, wfName, dedup);
+					addInfoWindowIfAccessible(ctx, role, relInfoId, wfName, dedup, infoIds);
 				}
 				if (relProcId > 0) {
 					processIds.add(relProcId);
@@ -234,7 +230,7 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 	}
 
 	private void loadInfoWindows(Properties ctx, MRole role, int windowId, int tableId,
-			String tableName, Map<String, RelatedEntry> dedup) {
+			String tableName, Map<String, RelatedEntry> dedup, Set<Integer> infoIds) {
 		String keyColName = !Util.isEmpty(tableName, true) ? tableName + "_ID" : "";
 		String sql = "SELECT DISTINCT iw.AD_InfoWindow_ID FROM AD_InfoWindow iw "
 				+ "JOIN AD_Table t ON (t.AD_Table_ID=iw.AD_Table_ID AND t.IsActive='Y') "
@@ -258,7 +254,7 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 			}
 			rs = pstmt.executeQuery();
 			while (rs.next()) {
-				addInfoWindowIfAccessible(ctx, role, rs.getInt(1), null, dedup);
+				addInfoWindowIfAccessible(ctx, role, rs.getInt(1), null, dedup, infoIds);
 			}
 		} catch (Exception e) {
 			log.log(Level.WARNING, "Failed to load related info windows for AD_Table_ID=" + tableId, e);
@@ -290,7 +286,7 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 	}
 
 	private void addInfoWindowIfAccessible(Properties ctx, MRole role, int infoId, String subtitle,
-			Map<String, RelatedEntry> dedup) {
+			Map<String, RelatedEntry> dedup, Set<Integer> infoIds) {
 		Boolean access = role.getInfoAccess(infoId);
 		if (access == null || !access) {
 			return;
@@ -299,20 +295,21 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 		if (info == null || !info.isActive()) {
 			return;
 		}
+		infoIds.add(infoId);
 		String key = "rel:info:" + infoId;
 		String title = info.get_Translation(MInfoWindow.COLUMNNAME_Name);
 		String desc = !Util.isEmpty(subtitle, true) ? subtitle : info.get_Translation(MInfoWindow.COLUMNNAME_Description);
 		boolean isAction = hasInfoProcesses(infoId);
 		dedup.putIfAbsent(key, new RelatedEntry(
 				key, title, desc,
-				isAction ? "Process" : "Info",
-				Icon.getIconSclass(isAction ? Icon.PROCESS : Icon.INFO),
+				isAction ? "Form" : "Info",
+				Icon.getIconSclass(isAction ? Icon.FORM : Icon.INFO),
 				new CommandAction.OpenInfoWindow(infoId),
-				isAction ? 81 : 84));
+				isAction ? 78 : 84));
 	}
 
 	private void loadTableProcesses(Properties ctx, MRole role, int windowId, int tableId, String tableName,
-			Map<String, RelatedEntry> dedup, Set<Integer> wfProcessIds, Set<Integer> formIds) {
+			Map<String, RelatedEntry> dedup, Set<Integer> wfProcessIds, Set<Integer> formIds, Set<Integer> infoIds) {
 		String keyColName = !Util.isEmpty(tableName, true) ? tableName + "_ID" : "";
 		// Only include standalone processes/reports exposed on AD_Menu and exclude record-bound
 		// tab print/button processes (e.g. "Order Print") which require Record_ID > 0.
@@ -351,6 +348,36 @@ public class RelatedWindowItemsCommandProvider implements ICommandProvider {
 			log.log(Level.WARNING, "Failed to load related processes for AD_Table_ID=" + tableId, e);
 		} finally {
 			DB.close(rs, pstmt);
+		}
+
+		// Also discover standalone menu-exposed processes wired via AD_InfoProcess on related info windows
+		// (or sharing the same Classname as a selection-only AD_InfoProcess, e.g. "Generate Shipments"
+		// AD_Process_ID=118 shares InOutGenerate with selection process AD_Process_ID=199 on info window 200008).
+		if (!infoIds.isEmpty()) {
+			String infoProcSql = "SELECT DISTINCT p.AD_Process_ID FROM AD_InfoProcess ip "
+					+ "JOIN AD_Process src ON (src.AD_Process_ID=ip.AD_Process_ID AND src.IsActive='Y') "
+					+ "JOIN AD_Process p ON ((p.AD_Process_ID=src.AD_Process_ID "
+					+ "  OR (src.Classname IS NOT NULL AND LENGTH(TRIM(src.Classname))>0 AND p.Classname=src.Classname)) "
+					+ "  AND p.IsActive='Y' AND p.IsDirectPrint='N') "
+					+ "WHERE ip.AD_InfoWindow_ID=? AND ip.IsActive='Y' "
+					+ "AND EXISTS (SELECT 1 FROM AD_Menu m WHERE m.AD_Process_ID=p.AD_Process_ID AND m.IsActive='Y') "
+					+ "AND NOT EXISTS (SELECT 1 FROM AD_Tab t WHERE t.AD_Process_ID=p.AD_Process_ID AND t.IsActive='Y')";
+			for (int infoId : infoIds) {
+				PreparedStatement ipStmt = null;
+				ResultSet ipRs = null;
+				try {
+					ipStmt = DB.prepareStatement(infoProcSql, null);
+					ipStmt.setInt(1, infoId);
+					ipRs = ipStmt.executeQuery();
+					while (ipRs.next()) {
+						wfProcessIds.add(ipRs.getInt(1));
+					}
+				} catch (Exception e) {
+					log.log(Level.WARNING, "Failed to load AD_InfoProcess items for AD_InfoWindow_ID=" + infoId, e);
+				} finally {
+					DB.close(ipRs, ipStmt);
+				}
+			}
 		}
 
 		for (int procId : wfProcessIds) {

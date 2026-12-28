@@ -234,10 +234,15 @@ public class CommandPaletteTest extends AbstractTestCase {
 						MOrder.Table_ID, MOrder.Table_Name)
 				.build();
 		List<CommandItem> genItems = relatedProvider.search(genCtx);
+		System.out.println("SalesOrder related (query='Generate'): "
+				+ genItems.stream().map(i -> i.getTitle() + " [" + i.getBadge() + "]").toList());
+		assertTrue(genItems.stream().anyMatch(i -> "Generate Shipments".equals(i.getTitle())
+				&& "Process".equals(i.getBadge())),
+				"Generate Shipments process should be discovered for Sales Order via AD_InfoProcess");
 		for (CommandItem item : genItems) {
-			if (item.getTitle() != null && (item.getTitle().startsWith("Generate Shipments")
-					|| item.getTitle().startsWith("Generate Invoices"))) {
-				assertEquals("Process", item.getBadge(), item.getTitle() + " should be badged Process, not Info");
+			if (item.getTitle() != null && (item.getTitle().startsWith("Generate Shipments (manual)")
+					|| item.getTitle().startsWith("Generate Invoices (manual)"))) {
+				assertEquals("Form", item.getBadge(), item.getTitle() + " should be badged Form, not Process or Info");
 			}
 		}
 

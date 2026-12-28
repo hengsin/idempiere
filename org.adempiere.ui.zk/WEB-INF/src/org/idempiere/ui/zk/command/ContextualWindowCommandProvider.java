@@ -55,8 +55,6 @@ import org.zkoss.zul.Listitem;
  */
 public class ContextualWindowCommandProvider implements ICommandProvider {
 
-	private static final int ZERO_QUERY_LIMIT = 8;
-
 	private record ToolbarActionSpec(String buttonName, String msgKey, String iconName, String shortcut, int basePriority) { }
 
 	private static final List<ToolbarActionSpec> TOOLBAR_SPECS = List.of(
@@ -216,10 +214,6 @@ public class ContextualWindowCommandProvider implements ICommandProvider {
 		}
 
 		candidates.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-		if (zeroQuery && (context.getScope() == CommandScope.ALL || context.getScope() == CommandScope.ACTIONS)
-				&& candidates.size() > ZERO_QUERY_LIMIT) {
-			return candidates.subList(0, ZERO_QUERY_LIMIT);
-		}
 		return candidates;
 	}
 

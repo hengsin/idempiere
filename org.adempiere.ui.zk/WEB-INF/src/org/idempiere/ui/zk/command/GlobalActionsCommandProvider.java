@@ -61,7 +61,6 @@ import org.zkoss.zul.Popup;
 public class GlobalActionsCommandProvider implements ICommandProvider {
 
 	private static final int ZERO_QUERY_LIMIT_HOME = 8;
-	private static final int ZERO_QUERY_LIMIT_WINDOW = 4;
 
 	@Override
 	public String getId() {
@@ -83,6 +82,9 @@ public class GlobalActionsCommandProvider implements ICommandProvider {
 		Properties ctx = context.getCtx();
 		String query = context.getQuery();
 		boolean zeroQuery = Util.isEmpty(query, true);
+		if (zeroQuery && context.getActiveWindowId() > 0) {
+			return List.of();
+		}
 		List<CommandItem> candidates = new ArrayList<>();
 
 		addIfMatches(candidates, query, zeroQuery,
@@ -176,11 +178,8 @@ public class GlobalActionsCommandProvider implements ICommandProvider {
 				70);
 
 		candidates.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-		if (zeroQuery) {
-			int limit = context.getActiveWindowId() > 0 ? ZERO_QUERY_LIMIT_WINDOW : ZERO_QUERY_LIMIT_HOME;
-			if (candidates.size() > limit) {
-				return candidates.subList(0, limit);
-			}
+		if (zeroQuery && candidates.size() > ZERO_QUERY_LIMIT_HOME) {
+			return candidates.subList(0, ZERO_QUERY_LIMIT_HOME);
 		}
 		return candidates;
 	}
