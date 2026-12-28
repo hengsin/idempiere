@@ -82,17 +82,18 @@ public class InlineFilterBar extends Div {
 		this.dataSource = dataSource;
 		setSclass("inline-filter-bar-inline");
 
-		Hlayout bar = new Hlayout();
-		bar.setValign("middle");
+		Div bar = new Div();
 		bar.setSclass("inline-filter-bar");
-		ZKUpdateUtil.setHflex(bar, "1");
 		appendChild(bar);
 
 		// Interactive filter chips
 		chipsContainer = new Div();
 		chipsContainer.setSclass("filter-chips-container");
-		ZKUpdateUtil.setHflex(chipsContainer, "1");
 		bar.appendChild(chipsContainer);
+
+		Div actions = new Div();
+		actions.setSclass("inline-filter-actions");
+		bar.appendChild(actions);
 
 		// + Add filter
 		btnAddFilter = new Button(Msg.getMsg(Env.getCtx(), "AddFilter"));
@@ -117,7 +118,7 @@ public class InlineFilterBar extends Div {
 			}
 			openFieldPicker(ch);
 		});
-		bar.appendChild(btnAddFilter);
+		actions.appendChild(btnAddFilter);
 
 		// Advanced toggle
 		btnAdvanced = new Button(Msg.getMsg(Env.getCtx(), "Advanced"));
@@ -128,7 +129,7 @@ public class InlineFilterBar extends Div {
 			if (onToggleAdvanced != null)
 				onToggleAdvanced.run();
 		});
-		bar.appendChild(btnAdvanced);
+		actions.appendChild(btnAdvanced);
 
 		fieldPickerPopup = new Popup();
 		fieldPickerPopup.setSclass("saved-view-popover field-picker-popover");
@@ -520,6 +521,7 @@ public class InlineFilterBar extends Div {
 
 		Label lbl = new Label(name + prefix + valText);
 		lbl.setSclass("filter-chip-label");
+		lbl.setTooltiptext(name + prefix + valText);
 		lbl.addEventListener(Events.ON_CLICK, e -> {
 			if (isHistory) {
 				if (onToggleAdvanced != null)

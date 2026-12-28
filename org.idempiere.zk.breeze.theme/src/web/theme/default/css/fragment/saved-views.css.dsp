@@ -37,14 +37,30 @@
 	padding: 5px 12px;
 }
 
+.saved-view-bar-inner {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	min-width: 0;
+	gap: 8px;
+}
+
+.saved-view-bar-inner > .saved-view-action-btn,
+.saved-view-bar-inner > .saved-view-close-btn,
+.saved-view-bar-inner > .layout-switcher {
+	flex-shrink: 0;
+}
+
 .saved-view-inline-slot {
 	display: flex;
 	align-items: center;
+	flex: 1 1 auto;
 	min-width: 0;
 }
 
 .inline-filter-bar-inline {
 	width: 100%;
+	min-width: 0;
 }
 
 .saved-view-pills {
@@ -52,7 +68,18 @@
 	flex-wrap: nowrap;
 	align-items: center;
 	gap: 4px;
-	overflow-x: auto;
+	flex-shrink: 0;
+}
+
+.saved-view-selector {
+	border-color: #d9d9d9;
+	background: #f8f8f8;
+}
+
+.saved-view-selector-caret {
+	font-size: 10px;
+	opacity: 0.7;
+	margin-left: 2px;
 }
 
 .saved-view-pill {
@@ -74,11 +101,20 @@
 }
 
 .inline-filter-bar {
+	display: flex;
 	padding: 0;
 	gap: 6px;
 	align-items: center;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	width: 100%;
+	min-width: 0;
+}
+
+.inline-filter-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
 }
 
 .quick-search-wrap {
@@ -103,9 +139,11 @@
 
 .filter-chips-container {
 	display: flex;
+	flex: 1 1 auto;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
+	min-width: 0;
 }
 
 .filter-chip {
@@ -115,8 +153,17 @@
 	padding: 3px 9px;
 	border-radius: 999px;
 	font-size: 12px;
+	max-width: 280px;
 	background: #f2f2f2;
 	border: 1px solid #ccc;
+}
+
+.filter-chip-label {
+	cursor: pointer;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
 }
 
 .filter-chip-advanced {

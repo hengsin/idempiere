@@ -61,7 +61,6 @@ import org.zkoss.zul.Vlayout;
 public class SavedViewBar extends Div {
 
 	private static final long serialVersionUID = 1L;
-	private static final int MAX_VISIBLE_PILLS = 5;
 
 	private final IViewDataSource dataSource;
 	private final Div pillsContainer;
@@ -102,10 +101,8 @@ public class SavedViewBar extends Div {
 		this.dataSource = dataSource;
 		setSclass("saved-view-bar");
 
-		Hlayout row = new Hlayout();
-		row.setValign("middle");
+		Div row = new Div();
 		row.setSclass("saved-view-bar-inner");
-		ZKUpdateUtil.setHflex(row, "1");
 		appendChild(row);
 
 		pillsContainer = new Div();
@@ -114,7 +111,6 @@ public class SavedViewBar extends Div {
 
 		inlineFilterSlot = new Div();
 		inlineFilterSlot.setSclass("saved-view-inline-slot");
-		ZKUpdateUtil.setHflex(inlineFilterSlot, "1");
 		row.appendChild(inlineFilterSlot);
 
 		layoutSwitcher = new Hlayout();
@@ -147,10 +143,12 @@ public class SavedViewBar extends Div {
 
 		settingsPopup = new Popup();
 		settingsPopup.setSclass("saved-view-popover");
+		settingsPopup.addEventListener(Events.ON_CANCEL, e -> settingsPopup.close());
 		appendChild(settingsPopup);
 
 		savePopup = new Popup();
 		savePopup.setSclass("saved-view-popover");
+		savePopup.addEventListener(Events.ON_CANCEL, e -> savePopup.close());
 		appendChild(savePopup);
 
 		renderLayoutSwitcher();
@@ -239,39 +237,42 @@ public class SavedViewBar extends Div {
 		});
 		pillsContainer.appendChild(allPill);
 
-		int limit = Math.min(views.length, MAX_VISIBLE_PILLS);
-		for (int i = 0; i < limit; i++) {
-			MUserQuery uq = views[i];
+		if (views.length == 0)
+			return;
+
+		// Single compact Saved Views dropdown pill showing either the active view or the count
+		String selectorLabel = activeView != null
+				? activeView.getName()
+				: Msg.getMsg(Env.getCtx(), "SavedViews") + " (" + views.length + ")";
+		String selectorScope = activeView != null ? getScopeIcon(activeView.getShareScope()) : null;
+		String selectorLayout = activeView != null ? activeView.getEffectiveViewLayout() : SavedViewConfig.LAYOUT_TABLE;
+		String selectorTip = activeView != null ? activeView.getDescription() : Msg.getMsg(Env.getCtx(), "SavedViews");
+		Div selector = createPill(selectorLabel, selectorScope, selectorLayout,
+				activeView != null, activeView != null && dirty, selectorTip);
+		selector.setSclass(selector.getSclass() + " saved-view-selector");
+		Span caret = new Span();
+		caret.setSclass("z-icon-caret-down saved-view-selector-caret");
+		selector.appendChild(caret);
+
+		Menupopup menu = new Menupopup();
+		for (MUserQuery uq : views) {
 			boolean isActive = activeView != null && activeView.getAD_UserQuery_ID() == uq.getAD_UserQuery_ID();
-			String scopeIcon = getScopeIcon(uq.getShareScope());
-			Div pill = createPill(uq.getName(), scopeIcon, uq.getEffectiveViewLayout(),
-					isActive, isActive && dirty, uq.getDescription());
-			pill.addEventListener(Events.ON_CLICK, e -> {
+			Menuitem mi = new Menuitem(uq.getName());
+			mi.setIconSclass(isActive ? "z-icon-check" : getLayoutIcon(uq.getEffectiveViewLayout()));
+			mi.setCheckmark(false);
+			if (!Util.isEmpty(uq.getDescription(), true))
+				mi.setTooltiptext(uq.getDescription());
+			if (isActive)
+				mi.setStyle("font-weight: 600;");
+			mi.addEventListener(Events.ON_CLICK, e -> {
 				if (onSelectView != null)
 					onSelectView.accept(uq);
 			});
-			pillsContainer.appendChild(pill);
+			menu.appendChild(mi);
 		}
-
-		if (views.length > MAX_VISIBLE_PILLS) {
-			Button moreBtn = new Button("+" + (views.length - MAX_VISIBLE_PILLS) + " "
-					+ Msg.getMsg(Env.getCtx(), "SavedViews"));
-			moreBtn.setSclass("saved-view-pill saved-view-more-btn");
-			Menupopup overflow = new Menupopup();
-			for (int i = MAX_VISIBLE_PILLS; i < views.length; i++) {
-				MUserQuery uq = views[i];
-				Menuitem mi = new Menuitem(uq.getName());
-				mi.setIconSclass(getLayoutIcon(uq.getEffectiveViewLayout()));
-				mi.addEventListener(Events.ON_CLICK, e -> {
-					if (onSelectView != null)
-						onSelectView.accept(uq);
-				});
-				overflow.appendChild(mi);
-			}
-			pillsContainer.appendChild(overflow);
-			moreBtn.addEventListener(Events.ON_CLICK, e -> overflow.open(moreBtn, "after_start"));
-			pillsContainer.appendChild(moreBtn);
-		}
+		pillsContainer.appendChild(menu);
+		selector.addEventListener(Events.ON_CLICK, e -> menu.open(selector, "after_start"));
+		pillsContainer.appendChild(selector);
 	}
 
 	private Div createPill(String label, String scopeIcon, String layout, boolean active, boolean isDirty, String tooltip) {
@@ -410,27 +411,7 @@ public class SavedViewBar extends Div {
 
 		Hlayout actions = new Hlayout();
 		actions.setSpacing("6px");
-		if (canEdit) {
-			Button btnUpdate = new Button(Msg.getMsg(Env.getCtx(), "Save"));
-			btnUpdate.setSclass("btn-small saved-view-primary-btn");
-			btnUpdate.addEventListener(Events.ON_CLICK, e -> {
-				String name = txtName.getValue() != null ? txtName.getValue().trim() : "";
-				if (Util.isEmpty(name, true)) {
-					Clients.showNotification(Msg.getMsg(Env.getCtx(), "NeedsName"),
-							Clients.NOTIFICATION_TYPE_WARNING, txtName, "end_center", 2500);
-					return;
-				}
-				ShareScope scope = ShareScope.valueOf(scopeGroup.getSelectedItem().getValue());
-				savePopup.close();
-				if (onSaveView != null)
-					onSaveView.save(name, scope, chkDefault.isChecked(), false);
-			});
-			actions.appendChild(btnUpdate);
-		}
-
-		Button btnSaveNew = new Button(Msg.getMsg(Env.getCtx(), "SaveAsNewView"));
-		btnSaveNew.setSclass(canEdit ? "btn-small" : "btn-small saved-view-primary-btn");
-		btnSaveNew.addEventListener(Events.ON_CLICK, e -> {
+		java.util.function.Consumer<Boolean> submitSave = saveAsNew -> {
 			String name = txtName.getValue() != null ? txtName.getValue().trim() : "";
 			if (Util.isEmpty(name, true)) {
 				Clients.showNotification(Msg.getMsg(Env.getCtx(), "NeedsName"),
@@ -440,8 +421,28 @@ public class SavedViewBar extends Div {
 			ShareScope scope = ShareScope.valueOf(scopeGroup.getSelectedItem().getValue());
 			savePopup.close();
 			if (onSaveView != null)
-				onSaveView.save(name, scope, chkDefault.isChecked(), true);
+				onSaveView.save(name, scope, chkDefault.isChecked(), Boolean.TRUE.equals(saveAsNew));
+		};
+
+		txtName.addEventListener(Events.ON_OK, e -> {
+			Events.sendEvent(new org.zkoss.zk.ui.event.InputEvent(Events.ON_CHANGE, txtName, txtName.getRawText(), null));
+			submitSave.accept(!canEdit);
 		});
+		txtName.addEventListener(Events.ON_CANCEL, e -> {
+			savePopup.close();
+			btnSave.focus();
+		});
+
+		if (canEdit) {
+			Button btnUpdate = new Button(Msg.getMsg(Env.getCtx(), "Save"));
+			btnUpdate.setSclass("btn-small saved-view-primary-btn");
+			btnUpdate.addEventListener(Events.ON_CLICK, e -> submitSave.accept(false));
+			actions.appendChild(btnUpdate);
+		}
+
+		Button btnSaveNew = new Button(Msg.getMsg(Env.getCtx(), "SaveAsNewView"));
+		btnSaveNew.setSclass(canEdit ? "btn-small" : "btn-small saved-view-primary-btn");
+		btnSaveNew.addEventListener(Events.ON_CLICK, e -> submitSave.accept(true));
 		actions.appendChild(btnSaveNew);
 
 		if (canEdit) {

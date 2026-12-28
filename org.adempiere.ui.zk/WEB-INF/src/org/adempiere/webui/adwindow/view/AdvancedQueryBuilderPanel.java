@@ -49,6 +49,7 @@ import org.idempiere.view.FilterGroup;
 import org.idempiere.view.FilterGroup.MatchMode;
 import org.idempiere.view.FilterPredicate;
 import org.zkoss.zk.ui.event.Events;
+import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Comboitem;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Hlayout;
@@ -71,6 +72,7 @@ public class AdvancedQueryBuilderPanel extends Div {
 	private final Listbox historyList;
 
 	private FilterGroup draftTree = new FilterGroup(MatchMode.ALL);
+	private Combobox firstColumnCombo;
 	private Consumer<FilterGroup> onApply;
 	private Runnable onClose;
 
@@ -184,6 +186,17 @@ public class AdvancedQueryBuilderPanel extends Div {
 		}
 		renderTree();
 		setVisible(true);
+		deferFocusFirstColumn();
+	}
+
+	private void deferFocusFirstColumn() {
+		if (firstColumnCombo == null)
+			return;
+		String uuid = firstColumnCombo.getUuid();
+		Clients.evalJavaScript("setTimeout(function(){"
+				+ "var w=zk.Widget.$('" + uuid + "');"
+				+ "if(w){var el=w.$n('real')||w.$n();if(el){try{el.focus();}catch(e){}}}"
+				+ "},30);");
 	}
 
 	private void applyAndClose() {
@@ -240,6 +253,7 @@ public class AdvancedQueryBuilderPanel extends Div {
 	}
 
 	private void renderTree() {
+		firstColumnCombo = null;
 		body.getChildren().clear();
 		body.appendChild(renderGroup(draftTree, null, 0));
 	}
@@ -345,6 +359,9 @@ public class AdvancedQueryBuilderPanel extends Div {
 		colCombo.setWidth("210px");
 		colCombo.setAutocomplete(true);
 		colCombo.setAutodrop(true);
+		if (firstColumnCombo == null) {
+			firstColumnCombo = colCombo;
+		}
 		row.appendChild(colCombo);
 
 		// 3. Operator selector
