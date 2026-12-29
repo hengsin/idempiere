@@ -27,17 +27,30 @@ package org.adempiere.webui.panel;
 import java.util.Properties;
 
 import org.adempiere.webui.desktop.IDesktop;
-import org.zkoss.zk.ui.Component;
 
 /**
- * OSGi extension point allowing plugins (such as an AI Assistant in Phase 3)
- * to register additional tabs inside the unified contextual right panel ({@link HelpController}).
+ * OSGi extension point for tabs hosted inside the right panel ({@link HelpController}).
+ * <p>
+ * Both built-in tabs ({@link #TAB_ID_SUMMARY} and {@link #TAB_ID_HELP}) and third-party
+ * plugin tabs (such as an AI Assistant) are registered through this interface.
+ * <p>
+ * Providers are deduplicated by {@link #getTabId()} using OSGi {@code service.ranking}
+ * (highest ranking wins), allowing plugins to override or replace built-in tabs as well
+ * as contribute new ones. When only one enabled tab is present, {@link HelpController}
+ * renders it directly without a {@code Tabbox} header strip.
  */
 public interface IRightPanelTabProvider {
 
+	/** Built-in Summary tab identifier */
+	String TAB_ID_SUMMARY = "summary";
+
+	/** Built-in Help tab identifier */
+	String TAB_ID_HELP = "help";
+
 	/**
-	 * Unique identifier for this tab.
-	 * @return tab ID (e.g. "ai-assistant")
+	 * Unique identifier for this tab (e.g. {@link #TAB_ID_SUMMARY}, {@link #TAB_ID_HELP},
+	 * or a plugin-defined ID such as {@code "ai-assistant"}).
+	 * @return tab ID
 	 */
 	String getTabId();
 
@@ -57,40 +70,28 @@ public interface IRightPanelTabProvider {
 	}
 
 	/**
-	 * Ordering priority after built-in Summary (10) and Help (20) tabs.
-	 * @return priority value (default 100)
+	 * Ordering priority among tabs (lower renders further left; Help is 10, Summary is 20, default 100).
+	 * @return priority value
 	 */
 	default int getPriority() {
 		return 100;
 	}
 
 	/**
-	 * Whether this tab should be visible for the given context.
-	 * @param context active entity summary context
-	 * @return true if visible
+	 * Whether this tab provider is enabled for the current session/tenant context.
+	 * Returning {@code false} omits the tab completely (for example, disabling
+	 * {@link #TAB_ID_SUMMARY} restores classic non-tabbed Help panel mode when no other tabs exist).
+	 * @param ctx current context
+	 * @return true if enabled (default {@code true})
 	 */
-	default boolean isVisible(EntitySummaryContext context) {
+	default boolean isEnabled(Properties ctx) {
 		return true;
 	}
 
 	/**
-	 * Create the tab's content component once and attach it to {@code parent}.
-	 * @param parent owning {@code Tabpanel}
+	 * Create a per-desktop {@link IRightPanelTab} instance for the given desktop.
 	 * @param desktop owning desktop instance
-	 * @return created root component
+	 * @return new tab instance
 	 */
-	Component createTabContent(Component parent, IDesktop desktop);
-
-	/**
-	 * Notify the tab when the active window, tab, or record context changes.
-	 * @param context updated context snapshot
-	 */
-	default void onContextChanged(EntitySummaryContext context) {
-	}
-
-	/**
-	 * Called when the owning desktop is cleaned up or logged out.
-	 */
-	default void onCleanup() {
-	}
+	IRightPanelTab createTab(IDesktop desktop);
 }
