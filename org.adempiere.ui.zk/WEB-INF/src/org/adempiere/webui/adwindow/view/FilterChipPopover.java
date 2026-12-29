@@ -314,7 +314,7 @@ public class FilterChipPopover extends Popup {
 		opList.setMold("select");
 		opList.setSclass("saved-view-select");
 		ZKUpdateUtil.setHflex(opList, "1");
-		String[] ops = DisplayType.isText(dt)
+		String[] ops = AdvancedQueryBuilderPanel.isFreeTextDisplayType(dt)
 				? new String[] { FilterPredicate.OP_LIKE, FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
 						FilterPredicate.OP_NOT_LIKE, FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL }
 				: DisplayType.isNumeric(dt)
@@ -367,7 +367,11 @@ public class FilterChipPopover extends Popup {
 			p.setInfoName(field.getHeader());
 			p.setOperator(op);
 			p.setValue(val);
-			p.setDisplayValue(nullary ? op.trim() : edRef.getDisplay());
+			String disp = nullary ? op.trim() : edRef.getDisplay();
+			if (!nullary && Util.isEmpty(disp, true)) {
+				disp = AdvancedQueryBuilderPanel.resolveLookupDisplay(field, val);
+			}
+			p.setDisplayValue(disp);
 			close();
 			if (onApply != null)
 				onApply.accept(p);

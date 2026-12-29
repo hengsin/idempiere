@@ -77,6 +77,8 @@ public class SavedViewQueryCompiler {
 	private static final int INDEX_TABLE = 7;
 
 	private static final int ORACLE_IN_CHUNK_SIZE = 999;
+	private static final Pattern CSV_INT_IDS_PATTERN = Pattern.compile("^\\s*\\d+(\\s*,\\s*\\d+)+\\s*$");
+	private static final Pattern SINGLE_INT_ID_PATTERN = Pattern.compile("^\\s*\\d+\\s*$");
 
 	private SavedViewQueryCompiler() {
 	}
@@ -316,7 +318,7 @@ public class SavedViewQueryCompiler {
 		List<String> clauses = new ArrayList<>();
 
 		if (filterTree != null && !filterTree.isEmpty()) {
-			String treeSql = compileGroup(ctx, tableName, filterTree, fieldMap, childTabMap, params);
+			String treeSql = compileGroup(ctx, tableName, filterTree, fieldMap, childTabMap, null, params);
 			if (!Util.isEmpty(treeSql, true)) {
 				clauses.add(treeSql);
 			}
@@ -334,6 +336,39 @@ public class SavedViewQueryCompiler {
 			query.addRestriction(new SQLFragment(combined, params));
 		}
 		return query;
+	}
+
+	/**
+	 * Compile a {@link FilterGroup} into a parameterized {@link SQLFragment} using optional
+	 * per-column SQL expression overrides (for multi-table {@code AD_InfoWindow} queries with
+	 * table aliases and custom {@code SelectClause} expressions).
+	 *
+	 * @param ctx context
+	 * @param tableName main table name or alias
+	 * @param filterTree structured filter AST (may be null)
+	 * @param fields fields for metadata lookup
+	 * @param columnSqlOverrides optional map of {@code ColumnName -> SQL expression} (case-insensitive keys)
+	 * @return compiled {@link SQLFragment} (empty clause if no active predicates)
+	 */
+	public static SQLFragment compileToSQLFragment(Properties ctx, String tableName, FilterGroup filterTree,
+			GridField[] fields, Map<String, String> columnSqlOverrides) {
+		if (filterTree == null || filterTree.isEmpty())
+			return new SQLFragment("", Collections.emptyList());
+		Map<String, GridField> fieldMap = indexFields(fields);
+		Map<String, String> upperOverrides = null;
+		if (columnSqlOverrides != null && !columnSqlOverrides.isEmpty()) {
+			upperOverrides = new HashMap<>();
+			for (Map.Entry<String, String> entry : columnSqlOverrides.entrySet()) {
+				if (!Util.isEmpty(entry.getKey(), true) && !Util.isEmpty(entry.getValue(), true)) {
+					upperOverrides.put(entry.getKey().toUpperCase(), entry.getValue().trim());
+				}
+			}
+		}
+		List<Object> params = new ArrayList<>();
+		String sql = compileGroup(ctx, tableName, filterTree, fieldMap, Collections.emptyMap(), upperOverrides, params);
+		if (Util.isEmpty(sql, true))
+			return new SQLFragment("", Collections.emptyList());
+		return new SQLFragment(sql, params);
 	}
 
 	/**
@@ -470,15 +505,16 @@ public class SavedViewQueryCompiler {
 	// ---- Internal compilation helpers ----
 
 	private static String compileGroup(Properties ctx, String tableName, FilterGroup group,
-			Map<String, GridField> fieldMap, Map<String, MTab> childTabMap, List<Object> params) {
+			Map<String, GridField> fieldMap, Map<String, MTab> childTabMap,
+			Map<String, String> columnSqlOverrides, List<Object> params) {
 		List<String> parts = new ArrayList<>();
 		for (FilterPredicate p : group.getPredicates()) {
-			String sql = compilePredicate(ctx, tableName, p, fieldMap, childTabMap, params);
+			String sql = compilePredicate(ctx, tableName, p, fieldMap, childTabMap, columnSqlOverrides, params);
 			if (!Util.isEmpty(sql, true))
 				parts.add(sql);
 		}
 		for (FilterGroup child : group.getGroups()) {
-			String childSql = compileGroup(ctx, tableName, child, fieldMap, childTabMap, params);
+			String childSql = compileGroup(ctx, tableName, child, fieldMap, childTabMap, columnSqlOverrides, params);
 			if (!Util.isEmpty(childSql, true))
 				parts.add(childSql);
 		}
@@ -491,7 +527,8 @@ public class SavedViewQueryCompiler {
 	}
 
 	private static String compilePredicate(Properties ctx, String tableName, FilterPredicate p,
-			Map<String, GridField> fieldMap, Map<String, MTab> childTabMap, List<Object> params) {
+			Map<String, GridField> fieldMap, Map<String, MTab> childTabMap,
+			Map<String, String> columnSqlOverrides, List<Object> params) {
 		String op = FilterPredicate.normalizeOperator(p.getOperator());
 
 		if (FilterPredicate.OP_RAW_SQL.equals(op)) {
@@ -506,7 +543,10 @@ public class SavedViewQueryCompiler {
 				return "";
 			Timestamp since = Timestamp.valueOf(LocalDateTime.of(LocalDate.now().minusDays(days), LocalTime.MIN));
 			params.add(since);
-			return qualifyColumn(tableName, "Updated") + " >= ?";
+			String updatedExpr = columnSqlOverrides != null ? columnSqlOverrides.get("UPDATED") : null;
+			if (Util.isEmpty(updatedExpr, true))
+				updatedExpr = qualifyColumn(tableName, "Updated");
+			return updatedExpr + " >= ?";
 		}
 
 		// Child-tab EXISTS subquery
@@ -518,7 +558,14 @@ public class SavedViewQueryCompiler {
 		if (Util.isEmpty(colName, true))
 			return "";
 		GridField field = fieldMap.get(colName.toUpperCase());
-		String colExpr = resolveColumnExpr(tableName, colName, field);
+		String colExpr = null;
+		if (columnSqlOverrides != null) {
+			String override = columnSqlOverrides.get(colName.toUpperCase());
+			if (!Util.isEmpty(override, true))
+				colExpr = override;
+		}
+		if (colExpr == null)
+			colExpr = resolveColumnExpr(tableName, colName, field);
 		int displayType = field != null ? field.getDisplayType() : inferDisplayType(p.getValue());
 
 		return compileColumnCondition(colExpr, op, p, displayType, params);
@@ -578,27 +625,48 @@ public class SavedViewQueryCompiler {
 		if (FilterPredicate.OP_IN.equals(op) || FilterPredicate.OP_NOT_IN.equals(op)) {
 			List<Object> rawValues = p.getValues() != null ? p.getValues()
 					: (p.getValue() != null ? Collections.singletonList(p.getValue()) : Collections.emptyList());
-			List<Object> coerced = new ArrayList<>();
-			for (Object v : rawValues) {
-				if (v != null && !"".equals(v))
-					coerced.add(coerceValue(v, displayType));
-			}
-			if (coerced.isEmpty())
-				return "";
-			boolean negated = FilterPredicate.OP_NOT_IN.equals(op);
-			List<String> chunks = new ArrayList<>();
-			for (int i = 0; i < coerced.size(); i += ORACLE_IN_CHUNK_SIZE) {
-				int end = Math.min(i + ORACLE_IN_CHUNK_SIZE, coerced.size());
-				StringBuilder ph = new StringBuilder();
-				for (int j = i; j < end; j++) {
-					if (j > i)
-						ph.append(",");
-					ph.append("?");
-					params.add(coerced.get(j));
+			return compileInCondition(colExpr, FilterPredicate.OP_NOT_IN.equals(op), rawValues, displayType, params);
+		}
+
+		// Handle multi-select lookup editors (ChosenMultipleSelection* / MultiID) returning CSV values
+		boolean isMultiSelect = DisplayType.isChosenMultipleSelection(displayType)
+				|| DisplayType.isMultiID(displayType)
+				|| DisplayType.isEditableChosenMultipleSelection(displayType);
+		boolean isIdColumnExpr = colExpr != null && colExpr.trim().toUpperCase().endsWith("_ID");
+		boolean isCsvIntForId = !isMultiSelect
+				&& p.getValue() instanceof String s && s.indexOf(',') >= 0
+				&& (DisplayType.isID(displayType) || displayType == DisplayType.Integer
+						|| (isIdColumnExpr && CSV_INT_IDS_PATTERN.matcher(s).matches()));
+		if ((isMultiSelect || isCsvIntForId) && p.getValue() != null
+				&& (FilterPredicate.OP_EQUAL.equals(op) || FilterPredicate.OP_NOT_EQUAL.equals(op)
+						|| FilterPredicate.OP_LIKE.equals(op) || FilterPredicate.OP_NOT_LIKE.equals(op))) {
+			String csv = String.valueOf(p.getValue()).trim();
+			if (!csv.isEmpty()) {
+				boolean negated = FilterPredicate.OP_NOT_EQUAL.equals(op) || FilterPredicate.OP_NOT_LIKE.equals(op);
+				String[] tokens = csv.split(",");
+				int itemType = (displayType == DisplayType.ChosenMultipleSelectionList)
+						? DisplayType.String : DisplayType.Integer;
+				List<Object> rawValues = new ArrayList<>(tokens.length);
+				for (String tok : tokens) {
+					String t = tok.trim();
+					if (!t.isEmpty())
+						rawValues.add(t);
 				}
-				chunks.add(colExpr + (negated ? " NOT IN (" : " IN (") + ph + ")");
+				if (rawValues.size() == 1) {
+					Object single = coerceValue(rawValues.get(0), itemType);
+					if (single == null)
+						return "";
+					params.add(single);
+					return colExpr + (negated ? " != ?" : " = ?");
+				}
+				return compileInCondition(colExpr, negated, rawValues, itemType, params);
 			}
-			return chunks.size() == 1 ? chunks.get(0) : "(" + String.join(negated ? " AND " : " OR ", chunks) + ")";
+		}
+
+		// Coerce numeric string IDs when compiling against an _ID column whose GridField metadata was absent
+		if (isIdColumnExpr && !DisplayType.isID(displayType) && displayType != DisplayType.Integer
+				&& p.getValue() instanceof String s && SINGLE_INT_ID_PATTERN.matcher(s).matches()) {
+			displayType = DisplayType.Integer;
 		}
 
 		if (FilterPredicate.OP_BETWEEN.equals(op)) {
@@ -655,6 +723,37 @@ public class SavedViewQueryCompiler {
 		}
 		params.add(val);
 		return colExpr + " " + safeOp + " ?";
+	}
+
+	private static String compileInCondition(String colExpr, boolean negated, List<Object> rawValues,
+			int displayType, List<Object> params) {
+		List<Object> vals = new ArrayList<>();
+		if (rawValues != null) {
+			for (Object rv : rawValues) {
+				Object coerced = coerceValue(rv, displayType);
+				if (coerced != null && !(coerced instanceof String s && s.isEmpty()))
+					vals.add(coerced);
+			}
+		}
+		if (vals.isEmpty())
+			return "";
+
+		String inOp = negated ? " NOT IN (" : " IN (";
+		String joiner = negated ? " AND " : " OR ";
+		List<String> chunks = new ArrayList<>();
+		for (int i = 0; i < vals.size(); i += ORACLE_IN_CHUNK_SIZE) {
+			int end = Math.min(i + ORACLE_IN_CHUNK_SIZE, vals.size());
+			StringBuilder sb = new StringBuilder(colExpr).append(inOp);
+			for (int j = i; j < end; j++) {
+				if (j > i)
+					sb.append(",");
+				sb.append("?");
+				params.add(vals.get(j));
+			}
+			sb.append(")");
+			chunks.add(sb.toString());
+		}
+		return chunks.size() == 1 ? chunks.get(0) : "(" + String.join(joiner, chunks) + ")";
 	}
 
 	private static String compileQuickSearch(String tableName, String searchText, GridField[] fields, List<Object> params) {

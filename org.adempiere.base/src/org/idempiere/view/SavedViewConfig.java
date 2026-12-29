@@ -26,6 +26,7 @@ package org.idempiere.view;
 
 import java.io.Serializable;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
@@ -43,7 +44,7 @@ import com.google.gson.GsonBuilder;
  */
 public class SavedViewConfig implements Serializable {
 
-	private static final long serialVersionUID = 1L;
+	private static final long serialVersionUID = 2L;
 
 	public static final String LAYOUT_TABLE = "table";
 
@@ -56,6 +57,8 @@ public class SavedViewConfig implements Serializable {
 	private String groupByColumn;
 	private List<ColumnConfig> columns;
 	private FilterGroup filterTree;
+	private Map<String, ParameterValue> parameterValues;
+	private Boolean matchAllCriteria;
 	private Map<String, Object> rendererProps;
 
 	public static SavedViewConfig fromJson(String json) {
@@ -126,6 +129,30 @@ public class SavedViewConfig implements Serializable {
 		this.filterTree = filterTree;
 	}
 
+	/**
+	 * Saved parameter editor values for Info Windows (keyed by {@code ColumnName}).
+	 * @return map of column name to {@link ParameterValue}, or null if none saved
+	 */
+	public Map<String, ParameterValue> getParameterValues() {
+		return parameterValues;
+	}
+
+	public void setParameterValues(Map<String, ParameterValue> parameterValues) {
+		this.parameterValues = (parameterValues == null || parameterValues.isEmpty()) ? null : new LinkedHashMap<>(parameterValues);
+	}
+
+	/**
+	 * Optional AND/OR flag for Info Window query criteria ({@code checkAND}).
+	 * @return {@code true} for Match All (AND), {@code false} for Match Any (OR), or null for default
+	 */
+	public Boolean getMatchAllCriteria() {
+		return matchAllCriteria;
+	}
+
+	public void setMatchAllCriteria(Boolean matchAllCriteria) {
+		this.matchAllCriteria = matchAllCriteria;
+	}
+
 	public Map<String, Object> getRendererProps() {
 		if (rendererProps == null)
 			rendererProps = new HashMap<>();
@@ -186,6 +213,47 @@ public class SavedViewConfig implements Serializable {
 
 		public void setWidth(String width) {
 			this.width = width;
+		}
+	}
+
+	/**
+	 * Saved value (and optional range upper bound) for an Info Window parameter editor.
+	 */
+	public static class ParameterValue implements Serializable {
+		private static final long serialVersionUID = 1L;
+		private Object value;
+		private Object valueTo;
+
+		public ParameterValue() {
+		}
+
+		public ParameterValue(Object value, Object valueTo) {
+			this.value = value;
+			this.valueTo = valueTo;
+		}
+
+		public Object getValue() {
+			return value;
+		}
+
+		public void setValue(Object value) {
+			this.value = value;
+		}
+
+		public Object getValueTo() {
+			return valueTo;
+		}
+
+		public void setValueTo(Object valueTo) {
+			this.valueTo = valueTo;
+		}
+
+		public boolean isEmpty() {
+			return isBlank(value) && isBlank(valueTo);
+		}
+
+		private static boolean isBlank(Object v) {
+			return v == null || (v instanceof String s && s.isEmpty());
 		}
 	}
 }

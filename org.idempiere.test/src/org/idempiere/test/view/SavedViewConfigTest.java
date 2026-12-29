@@ -29,13 +29,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.idempiere.view.FilterGroup;
 import org.idempiere.view.FilterGroup.MatchMode;
 import org.idempiere.view.FilterPredicate;
 import org.idempiere.view.SavedViewConfig;
 import org.idempiere.view.SavedViewConfig.ColumnConfig;
+import org.idempiere.view.SavedViewConfig.ParameterValue;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -88,5 +91,22 @@ public class SavedViewConfigTest {
 		SavedViewConfig malformed = SavedViewConfig.fromJson("{not-valid-json");
 		assertNotNull(malformed);
 		assertEquals(1, malformed.getVersion());
+	}
+
+	@Test
+	void testParameterValuesAndMatchAllRoundTrip() {
+		SavedViewConfig cfg = new SavedViewConfig();
+		Map<String, ParameterValue> params = new LinkedHashMap<>();
+		params.put("Value", new ParameterValue("Standard", null));
+		params.put("DateOrdered", new ParameterValue("2026-01-01 00:00:00.0", "2026-12-31 00:00:00.0"));
+		cfg.setParameterValues(params);
+		cfg.setMatchAllCriteria(Boolean.FALSE);
+
+		SavedViewConfig restored = SavedViewConfig.fromJson(cfg.toJson());
+		assertEquals(Boolean.FALSE, restored.getMatchAllCriteria());
+		assertNotNull(restored.getParameterValues());
+		assertEquals(2, restored.getParameterValues().size());
+		assertEquals("Standard", restored.getParameterValues().get("Value").getValue());
+		assertEquals("2026-12-31 00:00:00.0", restored.getParameterValues().get("DateOrdered").getValueTo());
 	}
 }

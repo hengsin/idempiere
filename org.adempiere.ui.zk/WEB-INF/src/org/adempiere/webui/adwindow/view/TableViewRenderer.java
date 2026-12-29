@@ -40,14 +40,13 @@ import org.adempiere.webui.component.ListItem;
 import org.adempiere.webui.component.Listbox;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.compiere.model.GridField;
-import org.compiere.model.MTable;
-import org.compiere.model.PO;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
 import org.idempiere.view.SavedViewConfig;
 import org.idempiere.view.SavedViewDataService;
+import org.idempiere.view.SavedViewDataService.GroupRowData;
 import org.idempiere.view.SavedViewDataService.TableGroupSummary;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.event.Events;
@@ -115,6 +114,8 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 		if (context.gridView() != null) {
 			context.gridView().deactivate();
 			context.gridView().setVisible(false);
+		} else {
+			context.dataSource().setStandardTableVisible(false);
 		}
 		groupedContainer.setVisible(false);
 		root.setVisible(false);
@@ -126,6 +127,8 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 			renderGroupedTable();
 		} else if (context.gridView() != null && context.tabPanel() != null) {
 			context.gridView().refresh(context.tabPanel().getGridTab());
+		} else {
+			context.dataSource().refreshStandardTable();
 		}
 	}
 
@@ -151,17 +154,23 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 		ListItem noneItem = groupList.appendItem("(" + Msg.getMsg(Env.getCtx(), "None") + ")", "");
 
 		List<GridField> groupable = new ArrayList<>();
-		for (GridField f : context.dataSource().getFields()) {
+		Set<String> seenCols = new HashSet<>();
+		Set<String> seenHeaders = new HashSet<>();
+		for (GridField f : context.dataSource().getGroupableFields()) {
 			if (f == null || f.isEncrypted() || f.isEncryptedColumn() || f.isKey() || f.isHeading())
 				continue;
-			if (!f.isDisplayed() && !f.isDisplayedGrid())
+			if (!context.dataSource().isInfoWindow() && !f.isDisplayed() && !f.isDisplayedGrid())
 				continue;
-			if (Util.isEmpty(f.getHeader(), true))
+			if (Util.isEmpty(f.getHeader(), true) || Util.isEmpty(f.getColumnName(), true))
 				continue;
 			int dt = f.getDisplayType();
 			if (dt == DisplayType.List || dt == DisplayType.YesNo || DisplayType.isID(dt)
-					|| dt == DisplayType.Date || dt == DisplayType.DateTime) {
-				groupable.add(f);
+					|| DisplayType.isLookup(dt) || dt == DisplayType.Date || dt == DisplayType.DateTime) {
+				String colKey = f.getColumnName().toUpperCase();
+				String hdrKey = f.getHeader().trim().toUpperCase();
+				if (seenCols.add(colKey) && seenHeaders.add(hdrKey)) {
+					groupable.add(f);
+				}
 			}
 		}
 		groupable.sort(java.util.Comparator.comparing(GridField::getHeader, String.CASE_INSENSITIVE_ORDER));
@@ -190,7 +199,7 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 	private boolean isGroupedMode() {
 		return currentConfig != null
 				&& !Util.isEmpty(currentConfig.getGroupByColumn(), true)
-				&& context.dataSource().getField(currentConfig.getGroupByColumn()) != null;
+				&& context.dataSource().getGroupField(currentConfig.getGroupByColumn()) != null;
 	}
 
 	private void renderContent() {
@@ -199,9 +208,13 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 			if (gridView != null) {
 				gridView.deactivate();
 				gridView.setVisible(false);
+			} else {
+				context.dataSource().setStandardTableVisible(false);
 			}
 			groupedContainer.setVisible(true);
 			renderGroupedTable();
+			groupedContainer.invalidate();
+			root.invalidate();
 		} else {
 			groupedContainer.setVisible(false);
 			if (gridView != null && context.tabPanel() != null) {
@@ -212,6 +225,8 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 				gridView.refresh(context.tabPanel().getGridTab());
 				gridView.scrollToCurrentRow();
 				gridView.invalidate();
+			} else {
+				context.dataSource().setStandardTableVisible(true);
 			}
 		}
 	}
@@ -219,14 +234,15 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 	private void renderGroupedTable() {
 		groupedContainer.getChildren().clear();
 		IViewDataSource ds = context.dataSource();
-		GridField groupField = ds.getField(currentConfig.getGroupByColumn());
+		GridField groupField = ds.getGroupField(currentConfig.getGroupByColumn());
 		if (groupField == null)
 			return;
 
 		// Collect up to 3 visible numeric columns for server-side SUM subtotals
 		List<GridField> sumFields = new ArrayList<>();
 		for (GridField f : ds.getFields()) {
-			if (f != null && f.isDisplayedGrid() && DisplayType.isNumeric(f.getDisplayType())
+			boolean visibleCol = f != null && (f.isDisplayedGrid() || (ds.isInfoWindow() && f.isDisplayed()));
+			if (visibleCol && DisplayType.isNumeric(f.getDisplayType())
 					&& !f.isKey() && !f.getColumnName().endsWith("_ID") && !f.isEncrypted()) {
 				sumFields.add(f);
 				if (sumFields.size() >= 3)
@@ -234,9 +250,7 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 			}
 		}
 
-		List<TableGroupSummary> groups = SavedViewDataService.loadTableGroups(
-				Env.getCtx(), ds.getTableName(), groupField, sumFields,
-				ds.getActiveQuery(), ds.getExtendedFilter());
+		List<TableGroupSummary> groups = ds.loadTableGroups(groupField, sumFields);
 
 		if (groups.isEmpty()) {
 			Div empty = new Div();
@@ -311,58 +325,61 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 				Div body = new Div();
 				body.setSclass("grouped-table-body");
 				int limit = groupLoadedCounts.getOrDefault(groupKey, SavedViewDataService.DEFAULT_PAGE_SIZE);
-				List<Integer> ids = SavedViewDataService.loadGroupRecordIds(
-						Env.getCtx(), ds.getTableName(), ds.getKeyColumnName(),
-						groupField, group.groupValue(), ds.getActiveQuery(), ds.getExtendedFilter(),
+				List<GroupRowData> groupRows = ds.loadGroupRows(
+						groupField, group.groupValue(), displayFields,
 						currentConfig.getSortColumn(), currentConfig.isSortAscending(), 0, limit);
 
-				MTable table = MTable.get(Env.getCtx(), ds.getTableName());
-				for (int recId : ids) {
-					PO po = table.getPO(recId, null);
-					if (po == null)
-						continue;
+				boolean allowSelection = ds.supportsRowSelection();
+				boolean allowOpen = ds.supportsRowOpenAction() && context.onOpenDetailDrawer() != null;
+
+				for (GroupRowData rowData : groupRows) {
+					int recId = rowData.recordId();
 					Hlayout row = new Hlayout();
 					row.setSclass("grouped-table-row");
 					row.setValign("middle");
 					ZKUpdateUtil.setHflex(row, "1");
 
-					Checkbox cb = new Checkbox();
-					cb.setChecked(selectedIds.contains(recId));
-					cb.addEventListener(Events.ON_CHECK, e -> {
-						ds.setRecordSelected(recId, cb.isChecked());
-						if (context.onSelectionChanged() != null)
-							context.onSelectionChanged().run();
-					});
-					row.appendChild(cb);
+					if (allowSelection) {
+						Checkbox cb = new Checkbox();
+						cb.setChecked(selectedIds.contains(recId));
+						cb.addEventListener(Events.ON_CHECK, e -> {
+							ds.setRecordSelected(recId, cb.isChecked());
+							if (context.onSelectionChanged() != null)
+								context.onSelectionChanged().run();
+						});
+						row.appendChild(cb);
+					}
 
 					for (GridField df : displayFields) {
-						Object val = po.get_Value(df.getColumnName());
+						Object val = rowData.values().get(df.getColumnName());
 						String txt = SavedViewDataService.resolveDisplayLabel(Env.getCtx(), df, val);
 						Label cell = new Label(txt);
 						cell.setSclass("grouped-table-cell");
 						ZKUpdateUtil.setHflex(cell, "1");
 						cell.addEventListener(Events.ON_CLICK, e -> {
-							if (context.onOpenDetailDrawer() != null)
+							ds.onGroupedRowSelected(recId);
+							if (!ds.isInfoWindow() && context.onOpenDetailDrawer() != null)
 								context.onOpenDetailDrawer().accept(recId);
 						});
 						row.appendChild(cell);
 					}
 
-					Button openBtn = new Button();
-					openBtn.setIconSclass("z-icon-external-link");
-					openBtn.setSclass("btn-small grouped-table-open-btn");
-					openBtn.setTooltiptext(Msg.getMsg(Env.getCtx(), "OpenFullForm"));
-					openBtn.addEventListener(Events.ON_CLICK, e -> {
-						if (context.onOpenDetailDrawer() != null)
+					if (allowOpen) {
+						Button openBtn = new Button();
+						openBtn.setIconSclass("z-icon-external-link");
+						openBtn.setSclass("btn-small grouped-table-open-btn");
+						openBtn.setTooltiptext(Msg.getMsg(Env.getCtx(), ds.isInfoWindow() ? "Zoom" : "OpenFullForm"));
+						openBtn.addEventListener(Events.ON_CLICK, e -> {
 							context.onOpenDetailDrawer().accept(recId);
-					});
-					row.appendChild(openBtn);
+						});
+						row.appendChild(openBtn);
+					}
 					body.appendChild(row);
 				}
 
-				if (ids.size() < group.recordCount()) {
+				if (groupRows.size() < group.recordCount()) {
 					Button loadMore = new Button(Msg.getMsg(Env.getCtx(), "LoadMore")
-							+ " (" + (group.recordCount() - ids.size()) + ")");
+							+ " (" + (group.recordCount() - groupRows.size()) + ")");
 					loadMore.setSclass("saved-view-load-more-btn");
 					loadMore.addEventListener(Events.ON_CLICK, e -> {
 						groupLoadedCounts.put(groupKey, limit + SavedViewDataService.DEFAULT_PAGE_SIZE);
@@ -379,7 +396,8 @@ public class TableViewRenderer implements IViewLayoutRenderer {
 	private List<GridField> pickSummaryDisplayFields(IViewDataSource ds, GridField groupField) {
 		List<GridField> cols = new ArrayList<>();
 		for (GridField f : ds.getFields()) {
-			if (f == null || f.isEncrypted() || !f.isDisplayedGrid())
+			boolean visibleCol = f != null && (f.isDisplayedGrid() || (ds.isInfoWindow() && f.isDisplayed()));
+			if (!visibleCol || f.isEncrypted())
 				continue;
 			if (f.getColumnName().equalsIgnoreCase(groupField.getColumnName()))
 				continue;

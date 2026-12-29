@@ -480,7 +480,7 @@ public class InfoProductWindow extends InfoWindow {
         	contentBorderLayout.setStyle("border: none; position: relative; ");
         else
         	contentBorderLayout.setStyle("border: none; position: absolute; ");
-        contentBorderLayout.appendCenter(contentPanel);
+        contentBorderLayout.appendCenter(createMainContentContainer());
         //true will conflict with listbox scrolling
         contentBorderLayout.getCenter().setAutoscroll(false);
         South south = new South();
@@ -797,6 +797,11 @@ public class InfoProductWindow extends InfoWindow {
 	protected void refresh(int M_Warehouse_ID, int M_PriceList_Version_ID)
 	{
 		int m_M_Product_ID = getIntSelectedRowKey(MProduct.Table_ID);
+		refresh(M_Warehouse_ID, M_PriceList_Version_ID, m_M_Product_ID);
+	}
+
+	protected void refresh(int M_Warehouse_ID, int M_PriceList_Version_ID, int m_M_Product_ID)
+	{
 		String sql = m_sqlWarehouse;
 		if (log.isLoggable(Level.FINEST)) log.finest(sql);
 		PreparedStatement pstmt = null;
@@ -1100,6 +1105,17 @@ public class InfoProductWindow extends InfoWindow {
 			m_PAttributeButton.setEnabled(false);
 	}
 	
+	@Override
+	public void updateSubcontentByRecordId(int recordId) {
+		super.updateSubcontentByRecordId(recordId);
+		if (recordId > 0) {
+			refresh(getSelectedWarehouseId(), getSelectedPriceListVersionId(), recordId);
+			if (ClientInfo.minHeight(ClientInfo.MEDIUM_HEIGHT) && contentBorderLayout != null && contentBorderLayout.getSouth() != null) {
+				contentBorderLayout.getSouth().setOpen(true);
+			}
+		}
+	}
+
 	@Override
 	protected void updateSubcontent() {
 		super.updateSubcontent();

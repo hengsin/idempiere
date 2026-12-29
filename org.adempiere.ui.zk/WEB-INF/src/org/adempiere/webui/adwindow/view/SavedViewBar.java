@@ -46,6 +46,7 @@ import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.Menuitem;
+import org.zkoss.zul.Menuseparator;
 import org.zkoss.zul.Popup;
 import org.zkoss.zul.Radio;
 import org.zkoss.zul.Radiogroup;
@@ -78,6 +79,7 @@ public class SavedViewBar extends Div {
 	private SaveHandler onSaveView;
 	private Runnable onDeleteView;
 	private Runnable onCloseDrawer;
+	private boolean showAllRecordsPill = true;
 	private SettingsProvider settingsProvider;
 
 	private MUserQuery[] views = new MUserQuery[0];
@@ -188,6 +190,15 @@ public class SavedViewBar extends Div {
 		btnCloseDrawer.setVisible(visible);
 	}
 
+	/**
+	 * Show or hide the built-in "All records" pill (hidden on Info Windows which already
+	 * have their own parameter panel and Reset button).
+	 * @param show true to show the All records pill
+	 */
+	public void setShowAllRecordsPill(boolean show) {
+		this.showAllRecordsPill = show;
+	}
+
 	public void setSettingsProvider(SettingsProvider settingsProvider) {
 		this.settingsProvider = settingsProvider;
 	}
@@ -227,15 +238,17 @@ public class SavedViewBar extends Div {
 	private void renderPills() {
 		pillsContainer.getChildren().clear();
 
-		// Default "All Records" pill — active only when no Saved View and no ad-hoc filter is applied
-		boolean allRecordsActive = activeView == null && !hasAdHocFilter;
-		Div allPill = createPill(Msg.getMsg(Env.getCtx(), "AllRecords"), null, SavedViewConfig.LAYOUT_TABLE,
-				allRecordsActive, false, null);
-		allPill.addEventListener(Events.ON_CLICK, e -> {
-			if (onSelectView != null)
-				onSelectView.accept(null);
-		});
-		pillsContainer.appendChild(allPill);
+		if (showAllRecordsPill) {
+			// Default "All Records" pill — active only when no Saved View and no ad-hoc filter is applied
+			boolean allRecordsActive = activeView == null && !hasAdHocFilter;
+			Div allPill = createPill(Msg.getMsg(Env.getCtx(), "AllRecords"), null, SavedViewConfig.LAYOUT_TABLE,
+					allRecordsActive, false, null);
+			allPill.addEventListener(Events.ON_CLICK, e -> {
+				if (onSelectView != null)
+					onSelectView.accept(null);
+			});
+			pillsContainer.appendChild(allPill);
+		}
 
 		if (views.length == 0)
 			return;
@@ -255,6 +268,16 @@ public class SavedViewBar extends Div {
 		selector.appendChild(caret);
 
 		Menupopup menu = new Menupopup();
+		if (!showAllRecordsPill && activeView != null) {
+			Menuitem clearItem = new Menuitem(Msg.getMsg(Env.getCtx(), "Reset"));
+			clearItem.setIconSclass("z-icon-undo");
+			clearItem.addEventListener(Events.ON_CLICK, e -> {
+				if (onSelectView != null)
+					onSelectView.accept(null);
+			});
+			menu.appendChild(clearItem);
+			menu.appendChild(new Menuseparator());
+		}
 		for (MUserQuery uq : views) {
 			boolean isActive = activeView != null && activeView.getAD_UserQuery_ID() == uq.getAD_UserQuery_ID();
 			Menuitem mi = new Menuitem(uq.getName());
@@ -340,20 +363,22 @@ public class SavedViewBar extends Div {
 			Component custom = settingsProvider.createSettings(currentConfig, () -> settingsPopup.close());
 			if (custom != null) {
 				content.appendChild(custom);
-				content.appendChild(new Separator());
+				if (onCustomizeColumns != null)
+					content.appendChild(new Separator());
 			}
 		}
 
-		Button btnColumns = new Button(Msg.getMsg(Env.getCtx(), "CustomizeGrid"));
-		btnColumns.setIconSclass("z-icon-columns");
-		btnColumns.setSclass("btn-small");
-		ZKUpdateUtil.setHflex(btnColumns, "1");
-		btnColumns.addEventListener(Events.ON_CLICK, e -> {
-			settingsPopup.close();
-			if (onCustomizeColumns != null)
+		if (onCustomizeColumns != null) {
+			Button btnColumns = new Button(Msg.getMsg(Env.getCtx(), "CustomizeGrid"));
+			btnColumns.setIconSclass("z-icon-columns");
+			btnColumns.setSclass("btn-small");
+			ZKUpdateUtil.setHflex(btnColumns, "1");
+			btnColumns.addEventListener(Events.ON_CLICK, e -> {
+				settingsPopup.close();
 				onCustomizeColumns.run();
-		});
-		content.appendChild(btnColumns);
+			});
+			content.appendChild(btnColumns);
+		}
 
 		settingsPopup.appendChild(content);
 		settingsPopup.open(btnSettings, "after_end");

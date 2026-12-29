@@ -55,6 +55,7 @@ import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.Extensions;
 import org.adempiere.webui.ISupportMask;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.adwindow.view.InfoWindowSavedViewController;
 import org.adempiere.webui.apps.AEnv;
 import org.adempiere.webui.component.Borderlayout;
 import org.adempiere.webui.component.Button;
@@ -251,6 +252,20 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 
 	/** parameters for {@link #setParameters(PreparedStatement, boolean)} */
 	private List<Object> m_preparedStatementParameters;
+
+	/** Unified Saved Views controller (null in autocomplete mode) */
+	protected InfoWindowSavedViewController savedViewController;
+	/** Additional ad-hoc filter fragment compiled by Unified Saved Views */
+	protected SQLFragment m_savedViewFilter;
+	/** Suppress {@code ON_QUERY_AFTER_CHANGE} during bulk saved-view parameter restore */
+	private boolean suppressQueryAfterChange = false;
+
+	/**
+	 * Parsed SQL components of this InfoWindow's base query for server-side grouped views.
+	 */
+	public record BaseSqlParts(String fromClause, String whereClause, List<Object> params,
+			String otherClause, boolean distinct, String keySqlExpr) {
+	}
 	
 	/**
 	 * @param WindowNo
@@ -454,7 +469,11 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			{
 				prepareTable();
 				processQueryValue();
-			}	
+			}
+			else if (!isAutoComplete && savedViewController != null && !isLookup())
+			{
+				savedViewController.applyDefaultSavedViewIfPresent();
+			}
 			
 			if (!isLookup() && p_multipleSelection && hasEditable) 
 			{
@@ -1717,6 +1736,15 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		if (count > 0 && !checkAND.isChecked()) {
 			builder.append(" ) ");
 		}
+		if (m_savedViewFilter != null && !Util.isEmpty(m_savedViewFilter.sqlClause(), true)) {
+			if (builder.length() > 0 || (p_sqlFilter != null && p_sqlFilter.sqlClause().trim().length() > 0)) {
+				builder.append(" AND ");
+			}
+			builder.append("(").append(m_savedViewFilter.sqlClause()).append(")");
+			if (m_savedViewFilter.parameters() != null && !m_savedViewFilter.parameters().isEmpty()) {
+				params.addAll(m_savedViewFilter.parameters());
+			}
+		}
 		String sql = builder.toString();		
 		if (sql.indexOf("@") >= 0) {
 			String preParse = sql;
@@ -2124,6 +2152,11 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
         layout.appendChild(north);
         renderParameterPane(north);
         
+        if (!isAutoComplete && infoWindow != null
+        		&& MSysConfig.getBooleanValue(MSysConfig.ZK_INFO_SAVED_VIEWS_ENABLED, true,
+        				Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()))) {
+        	savedViewController = new InfoWindowSavedViewController(this);
+        }
 
         Center center = new Center();
 		layout.appendChild(center);
@@ -2186,15 +2219,51 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	}
 	
 	/**
+	 * Build the main center content wrapper containing the Saved Views header bar,
+	 * the native {@link #contentPanel} listbox, and the grouped/plugin renderer host.
+	 * Subclasses overriding {@link #renderContentPane(Center)} should mount this container
+	 * instead of {@link #contentPanel} directly.
+	 * @return wrapper component
+	 */
+	protected Component createMainContentContainer() {
+		if (savedViewController == null) {
+			return contentPanel;
+		}
+		Vlayout outer = new Vlayout();
+		outer.setSpacing("0px");
+		outer.setSclass("info-saved-views-container");
+		ZKUpdateUtil.setHflex(outer, "1");
+		ZKUpdateUtil.setVflex(outer, "1");
+
+		Vlayout header = savedViewController.getHeaderContainer();
+		ZKUpdateUtil.setHflex(header, "1");
+		ZKUpdateUtil.setVflex(header, "0");
+		outer.appendChild(header);
+
+		Div bodyWrap = new Div();
+		bodyWrap.setSclass("info-saved-views-body");
+		ZKUpdateUtil.setHflex(bodyWrap, "1");
+		ZKUpdateUtil.setVflex(bodyWrap, "1");
+
+		ZKUpdateUtil.setHflex(contentPanel, "1");
+		ZKUpdateUtil.setVflex(contentPanel, "1");
+		bodyWrap.appendChild(contentPanel);
+
+		Div rHost = savedViewController.getRendererHost();
+		ZKUpdateUtil.setHflex(rHost, "1");
+		ZKUpdateUtil.setVflex(rHost, "1");
+		bodyWrap.appendChild(rHost);
+
+		outer.appendChild(bodyWrap);
+		return outer;
+	}
+
+	/**
 	 * layout center content pane
 	 * @param center
 	 */
-	protected void renderContentPane(Center center) {				
-		Div div = new Div();
-		div.setStyle("width :100%; height: 100%");
-		ZKUpdateUtil.setVflex(div, "1");
-		ZKUpdateUtil.setHflex(div, "1");
-		div.appendChild(contentPanel);
+	protected void renderContentPane(Center center) {
+		Component div = createMainContentContainer();
 
 		Borderlayout inner = new Borderlayout();
 		ZKUpdateUtil.setWidth(inner, "100%");
@@ -2807,7 +2876,11 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
             }
             dynamicDisplay(editor);
             
-            if (queryAfterChangeEditors != null && queryAfterChangeEditors.contains(editor)) {            	
+            if (savedViewController != null) {
+            	savedViewController.onParameterChanged();
+            }
+
+            if (!suppressQueryAfterChange && queryAfterChangeEditors != null && queryAfterChangeEditors.contains(editor)) {            	
             	Events.postEvent(ON_QUERY_AFTER_CHANGE, this, null);
             }
         }
@@ -2964,6 +3037,10 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		// filter dynamic value
 		dynamicDisplay(null);
 		
+		if (savedViewController != null) {
+			savedViewController.onParametersReset();
+		}
+
 		onQueryCallback (null);
 		
 		layout.invalidate();
@@ -3724,6 +3801,9 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		super.onQueryCallback(event);
 		
 		enableExportButton();
+		if (savedViewController != null) {
+			savedViewController.onQueryExecuted();
+		}
 	}
 		
 	
@@ -4104,6 +4184,444 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 				throw new WrongValueException(editorTo.getComponent(), Msg.getMsg(Env.getCtx(), "Missing required parameters"));
 				
 		}
+	}
+
+	// ---- Unified Saved Views integration accessors ----
+
+	/**
+	 * @return {@link InfoWindowSavedViewController} attached to this InfoWindow, or null in autocomplete mode
+	 */
+	public InfoWindowSavedViewController getSavedViewController() {
+		return savedViewController;
+	}
+
+	/**
+	 * @return underlying {@link MInfoWindow} model
+	 */
+	public MInfoWindow getInfoWindowModel() {
+		return infoWindow;
+	}
+
+	/**
+	 * @return {@link InfoColumnVO} array for this InfoWindow
+	 */
+	public InfoColumnVO[] getInfoColumnVOs() {
+		return infoColumns;
+	}
+
+	/**
+	 * @return {@link GridField} list aligned 1:1 with {@link #getInfoColumnVOs()}
+	 */
+	public List<GridField> getInfoGridFields() {
+		return gridFields;
+	}
+
+	/**
+	 * @return isolated context properties for this InfoWindow
+	 */
+	public Properties getInfoContext() {
+		return infoContext != null ? infoContext : Env.getCtx();
+	}
+
+	/**
+	 * Look up the {@link InfoColumnVO} corresponding to a query-criteria parameter {@link GridField}.
+	 * @param gridField parameter field
+	 * @return {@link InfoColumnVO} or null
+	 */
+	public InfoColumnVO findInfoColumnForParameter(GridField gridField) {
+		return findInfoColumnParameter(gridField);
+	}
+
+	/**
+	 * @return query criteria parameter editors
+	 */
+	public List<WEditor> getParameterEditors() {
+		return editors;
+	}
+
+	/**
+	 * @return upper-bound range parameter editors aligned with {@link #getParameterEditors()}
+	 */
+	public List<WEditor> getParameterEditors2() {
+		return editors2;
+	}
+
+	/**
+	 * @return AND/OR criteria checkbox, or null if not created
+	 */
+	public Checkbox getCheckANDCheckbox() {
+		return checkAND;
+	}
+
+	/**
+	 * @return parsed {@link TableInfo} entries from {@code FromClause}
+	 */
+	public TableInfo[] getInfoTableInfos() {
+		return tableInfos;
+	}
+
+	/**
+	 * @return main results {@link WListbox}
+	 */
+	public WListbox getInfoContentPanel() {
+		return contentPanel;
+	}
+
+	/**
+	 * @return results {@link Paging} control
+	 */
+	public Paging getInfoPaging() {
+		return paging;
+	}
+
+	/**
+	 * @return prepared table layout {@link ColumnInfo} array
+	 */
+	public ColumnInfo[] getInfoLayoutColumns() {
+		return p_layout;
+	}
+
+	/**
+	 * @return main table name
+	 */
+	public String getInfoTableName() {
+		return getTableName();
+	}
+
+	/**
+	 * @return main key column name
+	 */
+	public String getInfoKeyColumnName() {
+		return p_keyColumn;
+	}
+
+	/**
+	 * @return last executed total row count
+	 */
+	public int getInfoRowCount() {
+		return m_count;
+	}
+
+	/**
+	 * @return true if multi-row selection is enabled
+	 */
+	public boolean isInfoMultipleSelection() {
+		return p_multipleSelection;
+	}
+
+	/**
+	 * @return true if Zoom action is supported for this InfoWindow
+	 */
+	public boolean isInfoHasZoom() {
+		return hasZoom();
+	}
+
+	/**
+	 * Set ad-hoc saved-view filter fragment and invalidate cached SQL filter.
+	 * @param filter parameterized {@link SQLFragment} or null
+	 */
+	public void setSavedViewFilter(SQLFragment filter) {
+		this.m_savedViewFilter = filter;
+		this.prevWhereClause = null;
+		this.prevSQLFilter = null;
+		this.prevParameterValues = null;
+	}
+
+	/**
+	 * @return active ad-hoc saved-view filter fragment, or null
+	 */
+	public SQLFragment getSavedViewFilter() {
+		return m_savedViewFilter;
+	}
+
+	/**
+	 * Enable or disable {@code ON_QUERY_AFTER_CHANGE} posting while restoring saved-view parameters.
+	 * @param suppress true to suppress
+	 */
+	public void setSuppressQueryAfterChange(boolean suppress) {
+		this.suppressQueryAfterChange = suppress;
+	}
+
+	/**
+	 * Reset parameter editors to their AD default values without triggering an immediate query.
+	 */
+	public void resetParametersOnly() {
+		if (editors == null)
+			return;
+		int idx = 0;
+		for (WEditor editor : editors) {
+			resetParameters(editor);
+			if (editors2 != null && idx < editors2.size())
+				resetParameters(editors2.get(idx));
+			idx++;
+		}
+		initParameters();
+		dynamicDisplay(null);
+	}
+
+	/**
+	 * Execute a fresh InfoWindow query using current parameter editors and saved-view filter.
+	 */
+	public void applySavedViewQuery() {
+		this.prevWhereClause = null;
+		this.prevSQLFilter = null;
+		this.prevParameterValues = null;
+		onUserQuery();
+	}
+
+	/**
+	 * Zoom to a specific record ID from a grouped or plugin view row.
+	 * @param recordId record ID
+	 */
+	public void zoomToRecordId(int recordId) {
+		if (recordId <= 0 || !hasZoom())
+			return;
+		int tableId = infoWindow != null ? infoWindow.getAD_Table_ID() : 0;
+		if (tableId > 0) {
+			AEnv.zoom(tableId, recordId);
+		}
+	}
+
+	/**
+	 * Refresh related info tabs ({@code AD_InfoRelated}) for a record clicked in a grouped or plugin view.
+	 * @param recordId record ID
+	 */
+	public void updateSubcontentByRecordId(int recordId) {
+		if (recordId <= 0 || embeddedWinList == null || embeddedWinList.isEmpty())
+			return;
+		if (contentPanel != null) {
+			int rowCount = contentPanel.getRowCount();
+			for (int row = 0; row < rowCount; row++) {
+				Object keyVal = contentPanel.getValueAt(row, 0);
+				if (keyVal instanceof IDColumn idc && idc.getRecord_ID() != null && idc.getRecord_ID() == recordId) {
+					updateSubcontent(row);
+					return;
+				}
+			}
+		}
+		for (EmbedWinInfo embed : embeddedWinList) {
+			if (!columnDataIndex.containsKey(embed.getParentLinkColumnID())) {
+				RelatedInfoWindow related = relatedMap.get(embed.getInfowin().getAD_InfoWindow_ID());
+				if (related != null) {
+					related.refresh(new IDColumn(recordId));
+				}
+			}
+		}
+	}
+
+	/**
+	 * @return currently selected integer record IDs across all pages
+	 */
+	public int[] getSelectedRecordIdsForView() {
+		Map<Object, List<Object>> selected = getSelectedRowInfo();
+		if (selected == null || selected.isEmpty())
+			return new int[0];
+		List<Integer> ids = new ArrayList<>(selected.size());
+		for (Object key : selected.keySet()) {
+			if (key instanceof Integer i && i > 0) {
+				ids.add(i);
+			} else if (key instanceof IDColumn idc && idc.getRecord_ID() != null && idc.getRecord_ID() > 0) {
+				ids.add(idc.getRecord_ID());
+			}
+		}
+		int[] arr = new int[ids.size()];
+		for (int i = 0; i < ids.size(); i++)
+			arr[i] = ids.get(i);
+		return arr;
+	}
+
+	/**
+	 * Toggle selection state of a record ID from a grouped or plugin layout, keeping process buttons in sync.
+	 * @param recordId record ID
+	 * @param selected true to select, false to deselect
+	 */
+	public void setRecordSelectedForView(int recordId, boolean selected) {
+		if (recordId <= 0)
+			return;
+		Integer key = Integer.valueOf(recordId);
+		if (selected) {
+			if (!recordSelectedData.containsKey(key)) {
+				List<Object> rowData = null;
+				if (contentPanel != null && contentPanel.getModel() != null) {
+					for (int i = 0; i < contentPanel.getRowCount(); i++) {
+						Object v = contentPanel.getValueAt(i, 0);
+						if (v instanceof IDColumn idc && idc.getRecord_ID() != null && idc.getRecord_ID() == recordId) {
+							@SuppressWarnings("unchecked")
+							List<Object> modelRow = (List<Object>) contentPanel.getModel().get(i);
+							rowData = modelRow;
+							contentPanel.addItemToSelection(contentPanel.getItemAtIndex(i));
+							break;
+						}
+					}
+				}
+				if (rowData == null) {
+					rowData = new ArrayList<>();
+					IDColumn idc = new IDColumn(recordId);
+					idc.setSelected(true);
+					rowData.add(idc);
+				}
+				recordSelectedData.put(key, rowData);
+			}
+		} else {
+			recordSelectedData.remove(key);
+			if (contentPanel != null) {
+				for (int i = 0; i < contentPanel.getRowCount(); i++) {
+					Object v = contentPanel.getValueAt(i, 0);
+					if (v instanceof IDColumn idc && idc.getRecord_ID() != null && idc.getRecord_ID() == recordId) {
+						contentPanel.removeItemFromSelection(contentPanel.getItemAtIndex(i));
+						break;
+					}
+				}
+			}
+		}
+		setStatusSelected();
+		enableButtons();
+	}
+
+	/**
+	 * Clear all selected records across pages.
+	 */
+	public void clearSelectionForView() {
+		deSelectAllRecords();
+		enableButtons();
+	}
+
+	/**
+	 * Apply sorting by column name onto the InfoWindow's result list.
+	 * @param columnName column name
+	 * @param ascending true for ascending
+	 */
+	public void applySortByColumnName(String columnName, boolean ascending) {
+		if (Util.isEmpty(columnName, true) || p_layout == null)
+			return;
+		for (int i = 1; i < p_layout.length; i++) {
+			if (p_layout[i] != null && columnName.equalsIgnoreCase(p_layout[i].getColumnName())) {
+				sort(new WListItemRenderer.ColumnComparator(ascending, i), ascending);
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Extract parsed {@code FROM}, combined {@code WHERE} (with bind parameters), {@code OtherClause},
+	 * {@code DISTINCT} flag, and key column SQL expression for server-side grouped table queries.
+	 * @return {@link BaseSqlParts} or null if not yet initialized
+	 */
+	public BaseSqlParts getBaseSqlPartsForView() {
+		if (m_sqlFragmentMain == null || Util.isEmpty(m_sqlFragmentMain.sqlClause(), true)) {
+			prepareTable();
+		}
+		if (m_sqlFragmentMain == null || Util.isEmpty(m_sqlFragmentMain.sqlClause(), true))
+			return null;
+
+		String mainSql = m_sqlFragmentMain.sqlClause();
+		int fromIdx = findTopLevelKeyword(mainSql, "FROM", 0);
+		if (fromIdx < 0)
+			return null;
+		int whereIdx = findTopLevelKeyword(mainSql, "WHERE", fromIdx + 4);
+
+		String selectPart = mainSql.substring(0, fromIdx);
+		String rawFrom = whereIdx > fromIdx
+				? mainSql.substring(fromIdx + 4, whereIdx).trim()
+				: mainSql.substring(fromIdx + 4).trim();
+		String staticWhere = whereIdx > fromIdx
+				? mainSql.substring(whereIdx + 5).trim()
+				: "";
+
+		boolean prevFlag = isQueryByUser;
+		isQueryByUser = true;
+		SQLFragment dynFilter;
+		try {
+			dynFilter = getSQLFilter();
+		} finally {
+			isQueryByUser = prevFlag;
+		}
+		String dynSql = (dynFilter != null && dynFilter.sqlClause() != null) ? dynFilter.sqlClause().trim() : "";
+
+		StringBuilder combinedWhere = new StringBuilder();
+		if (!staticWhere.isEmpty()) {
+			combinedWhere.append(staticWhere);
+			if (!dynSql.isEmpty()) {
+				String upperDyn = dynSql.toUpperCase();
+				if (!upperDyn.startsWith("AND ") && !upperDyn.startsWith("OR "))
+					combinedWhere.append(" AND ");
+				else
+					combinedWhere.append(" ");
+				combinedWhere.append(dynSql);
+			}
+		} else if (!dynSql.isEmpty()) {
+			if (dynSql.toUpperCase().startsWith("AND "))
+				combinedWhere.append(dynSql.substring(4).trim());
+			else
+				combinedWhere.append(dynSql);
+		}
+
+		List<Object> params = new ArrayList<>();
+		List<Object> mainParams = m_sqlFragmentMain.parameters();
+		if (mainParams != null && !mainParams.isEmpty()) {
+			int skip = countQueryPlaceholders(selectPart);
+			for (int i = skip; i < mainParams.size(); i++) {
+				params.add(mainParams.get(i));
+			}
+		}
+		if (dynFilter != null && dynFilter.parameters() != null && !dynFilter.parameters().isEmpty()) {
+			params.addAll(dynFilter.parameters());
+		}
+
+		String parsedFrom = Msg.parseTranslation(Env.getCtx(), rawFrom);
+		String parsedWhere = Msg.parseTranslation(Env.getCtx(), combinedWhere.toString());
+		String keyAlias = (tableInfos != null && tableInfos.length > 0 && !Util.isEmpty(tableInfos[0].getSynonym(), true))
+				? tableInfos[0].getSynonym().trim()
+				: getTableName();
+		String keySqlExpr = keyAlias + "." + p_keyColumn;
+
+		return new BaseSqlParts(
+				parsedFrom,
+				parsedWhere,
+				params,
+				getOtherClauseParsed(),
+				infoWindow != null && infoWindow.isDistinct(),
+				keySqlExpr);
+	}
+
+	private static int findTopLevelKeyword(String sql, String keyword, int startPos) {
+		int depth = 0;
+		boolean inSingleQuote = false;
+		int kwLen = keyword.length();
+		int len = sql.length();
+		for (int i = Math.max(0, startPos); i <= len - kwLen; i++) {
+			char c = sql.charAt(i);
+			if (c == '\'') {
+				inSingleQuote = !inSingleQuote;
+				continue;
+			}
+			if (inSingleQuote)
+				continue;
+			if (c == '(') {
+				depth++;
+			} else if (c == ')') {
+				depth--;
+			} else if (depth == 0 && sql.regionMatches(true, i, keyword, 0, kwLen)) {
+				boolean leftOk = (i == 0 || Character.isWhitespace(sql.charAt(i - 1)));
+				boolean rightOk = (i + kwLen >= len || Character.isWhitespace(sql.charAt(i + kwLen)));
+				if (leftOk && rightOk)
+					return i;
+			}
+		}
+		return -1;
+	}
+
+	private static int countQueryPlaceholders(String sql) {
+		int count = 0;
+		boolean inSingleQuote = false;
+		for (int i = 0; i < sql.length(); i++) {
+			char c = sql.charAt(i);
+			if (c == '\'')
+				inSingleQuote = !inSingleQuote;
+			else if (!inSingleQuote && c == '?')
+				count++;
+		}
+		return count;
 	}
 
 }

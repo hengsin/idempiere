@@ -75,6 +75,7 @@ public class AdvancedQueryBuilderPanel extends Div {
 	private Combobox firstColumnCombo;
 	private Consumer<FilterGroup> onApply;
 	private Runnable onClose;
+	private Runnable onLayoutChanged;
 
 	public AdvancedQueryBuilderPanel(IViewDataSource dataSource) {
 		this.dataSource = dataSource;
@@ -95,7 +96,6 @@ public class AdvancedQueryBuilderPanel extends Div {
 		ZKUpdateUtil.setHflex(footer, "1");
 
 		Label hLbl = new Label(Msg.getMsg(Env.getCtx(), "History") + ":");
-		footer.appendChild(hLbl);
 		historyList = new Listbox();
 		historyList.setMold("select");
 		historyList.setRows(1);
@@ -113,7 +113,10 @@ public class AdvancedQueryBuilderPanel extends Div {
 			li.setValue(o[0]);
 		}
 		historyList.setSelectedIndex(0);
-		footer.appendChild(historyList);
+		if (dataSource.supportsHistoryFilter()) {
+			footer.appendChild(hLbl);
+			footer.appendChild(historyList);
+		}
 
 		Div spacer = new Div();
 		ZKUpdateUtil.setHflex(spacer, "1");
@@ -152,6 +155,10 @@ public class AdvancedQueryBuilderPanel extends Div {
 
 	public void setOnClose(Runnable onClose) {
 		this.onClose = onClose;
+	}
+
+	public void setOnLayoutChanged(Runnable onLayoutChanged) {
+		this.onLayoutChanged = onLayoutChanged;
 	}
 
 	public void openWith(FilterGroup existing) {
@@ -256,6 +263,8 @@ public class AdvancedQueryBuilderPanel extends Div {
 		firstColumnCombo = null;
 		body.getChildren().clear();
 		body.appendChild(renderGroup(draftTree, null, 0));
+		if (onLayoutChanged != null)
+			onLayoutChanged.run();
 	}
 
 	private Div renderGroup(FilterGroup group, FilterGroup parent, int depth) {
@@ -268,18 +277,23 @@ public class AdvancedQueryBuilderPanel extends Div {
 		header.setSpacing("6px");
 		header.setSclass("query-group-header");
 
-		Combobox modeCombo = new Combobox();
-		modeCombo.setReadonly(true);
-		modeCombo.setWidth("150px");
-		Comboitem allItem = modeCombo.appendItem(Msg.getMsg(Env.getCtx(), "MatchAll"));
+		Listbox modeList = new Listbox();
+		modeList.setMold("select");
+		modeList.setRows(1);
+		modeList.setSclass("saved-view-select");
+		modeList.setWidth("155px");
+		Listitem allItem = modeList.appendItem(Msg.getMsg(Env.getCtx(), "MatchAll"), MatchMode.ALL.name());
 		allItem.setValue(MatchMode.ALL);
-		Comboitem anyItem = modeCombo.appendItem(Msg.getMsg(Env.getCtx(), "MatchAny"));
+		Listitem anyItem = modeList.appendItem(Msg.getMsg(Env.getCtx(), "MatchAny"), MatchMode.ANY.name());
 		anyItem.setValue(MatchMode.ANY);
-		modeCombo.setSelectedItem(group.getMatchMode() == MatchMode.ANY ? anyItem : allItem);
-		modeCombo.addEventListener(Events.ON_SELECT, e -> {
-			group.setMatchMode((MatchMode) modeCombo.getSelectedItem().getValue());
+		modeList.setSelectedItem(group.getMatchMode() == MatchMode.ANY ? anyItem : allItem);
+		modeList.addEventListener(Events.ON_SELECT, e -> {
+			Listitem si = modeList.getSelectedItem();
+			if (si != null && si.getValue() instanceof MatchMode m) {
+				group.setMatchMode(m);
+			}
 		});
-		header.appendChild(modeCombo);
+		header.appendChild(modeList);
 
 		Button addRule = new Button(Msg.getMsg(Env.getCtx(), "AddRule"));
 		addRule.setIconSclass("z-icon-plus");
@@ -338,21 +352,23 @@ public class AdvancedQueryBuilderPanel extends Div {
 
 		// 1. Tab selector (main tab + visible child tabs only, excluding hidden tabs)
 		List<MTab> childTabs = dataSource.getVisibleChildTabs();
-		Combobox tabCombo = new Combobox();
-		tabCombo.setReadonly(true);
-		tabCombo.setWidth("135px");
-		Comboitem mainTabItem = tabCombo.appendItem(dataSource.getTabName());
+		Listbox tabList = new Listbox();
+		tabList.setMold("select");
+		tabList.setRows(1);
+		tabList.setSclass("saved-view-select");
+		tabList.setWidth("135px");
+		Listitem mainTabItem = tabList.appendItem(dataSource.getTabName(), "");
 		mainTabItem.setValue("");
-		Comboitem selectedTab = mainTabItem;
+		Listitem selectedTab = mainTabItem;
 		for (MTab ct : childTabs) {
-			Comboitem ci = tabCombo.appendItem(ct.getName());
-			ci.setValue(ct.getAD_Tab_UU());
+			Listitem li = tabList.appendItem(ct.getName(), ct.getAD_Tab_UU());
+			li.setValue(ct.getAD_Tab_UU());
 			if (!Util.isEmpty(p.getTabUU(), true) && p.getTabUU().equals(ct.getAD_Tab_UU()))
-				selectedTab = ci;
+				selectedTab = li;
 		}
-		tabCombo.setSelectedItem(selectedTab);
-		tabCombo.setVisible(!childTabs.isEmpty());
-		row.appendChild(tabCombo);
+		tabList.setSelectedItem(selectedTab);
+		tabList.setVisible(!childTabs.isEmpty());
+		row.appendChild(tabList);
 
 		// 2. Column selector
 		Combobox colCombo = new Combobox();
@@ -364,27 +380,13 @@ public class AdvancedQueryBuilderPanel extends Div {
 		}
 		row.appendChild(colCombo);
 
-		// 3. Operator selector
-		Combobox opCombo = new Combobox();
-		opCombo.setReadonly(true);
-		opCombo.setWidth("110px");
-		String[] ops = {
-				FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
-				FilterPredicate.OP_GREATER, FilterPredicate.OP_GREATER_EQUAL,
-				FilterPredicate.OP_LESS, FilterPredicate.OP_LESS_EQUAL,
-				FilterPredicate.OP_LIKE, FilterPredicate.OP_NOT_LIKE,
-				FilterPredicate.OP_BETWEEN, FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL
-		};
-		String normOp = FilterPredicate.normalizeOperator(p.getOperator());
-		Comboitem selOp = null;
-		for (String op : ops) {
-			Comboitem ci = opCombo.appendItem(op.trim());
-			ci.setValue(op);
-			if (op.equals(normOp))
-				selOp = ci;
-		}
-		opCombo.setSelectedItem(selOp != null ? selOp : opCombo.getItemAtIndex(0));
-		row.appendChild(opCombo);
+		// 3. Operator selector (native <select> so it never clips inside scrollable headers)
+		Listbox opList = new Listbox();
+		opList.setMold("select");
+		opList.setRows(1);
+		opList.setSclass("saved-view-select");
+		opList.setWidth("115px");
+		row.appendChild(opList);
 
 		// 4. Value & ValueTo editor host
 		Div valueHost = new Div();
@@ -398,14 +400,17 @@ public class AdvancedQueryBuilderPanel extends Div {
 
 		Runnable rebuildEditors = () -> {
 			valLayout.getChildren().clear();
-			String op = (String) opCombo.getSelectedItem().getValue();
+			Listitem selOpItem = opList.getSelectedItem();
+			String op = selOpItem != null && selOpItem.getValue() != null
+					? selOpItem.getValue().toString()
+					: FilterPredicate.OP_EQUAL;
 			p.setOperator(op);
 			boolean nullary = FilterPredicate.OP_IS_NULL.equals(op) || FilterPredicate.OP_IS_NOT_NULL.equals(op);
 			if (nullary)
 				return;
 
 			boolean isBetween = FilterPredicate.OP_BETWEEN.equals(op);
-			GridField field = Util.isEmpty(p.getTabUU(), true) ? dataSource.getField(p.getColumnName()) : null;
+			GridField field = Util.isEmpty(p.getTabUU(), true) ? dataSource.getFilterField(p.getColumnName()) : null;
 			if (field != null) {
 				WEditor ed1 = WebEditorFactory.getEditor(field, true);
 				if (ed1 == null)
@@ -416,8 +421,15 @@ public class AdvancedQueryBuilderPanel extends Div {
 				final WEditor ed1Ref = ed1;
 				ed1.addValueChangeListener(ev -> {
 					p.setValue(ev.getNewValue());
-					p.setDisplayValue(ed1Ref.getDisplay());
+					p.setDisplayValue(resolveEditorDisplay(field, ed1Ref, ev.getNewValue()));
 				});
+				if (ed1.getComponent() instanceof org.zkoss.zul.Textbox tb1) {
+					tb1.addEventListener(Events.ON_OK, ev -> {
+						p.setValue(tb1.getValue());
+						p.setDisplayValue(tb1.getValue());
+						applyAndClose();
+					});
+				}
 				if (ed1.getComponent() instanceof org.zkoss.zk.ui.HtmlBasedComponent h1)
 					ZKUpdateUtil.setHflex(h1, "1");
 				valLayout.appendChild(ed1.getComponent());
@@ -432,8 +444,15 @@ public class AdvancedQueryBuilderPanel extends Div {
 					final WEditor ed2Ref = ed2;
 					ed2.addValueChangeListener(ev -> {
 						p.setValueTo(ev.getNewValue());
-						p.setDisplayValueTo(ed2Ref.getDisplay());
+						p.setDisplayValueTo(resolveEditorDisplay(field, ed2Ref, ev.getNewValue()));
 					});
+					if (ed2.getComponent() instanceof org.zkoss.zul.Textbox tb2) {
+						tb2.addEventListener(Events.ON_OK, ev -> {
+							p.setValueTo(tb2.getValue());
+							p.setDisplayValueTo(tb2.getValue());
+							applyAndClose();
+						});
+					}
 					if (ed2.getComponent() instanceof org.zkoss.zk.ui.HtmlBasedComponent h2)
 						ZKUpdateUtil.setHflex(h2, "1");
 					valLayout.appendChild(ed2.getComponent());
@@ -445,6 +464,11 @@ public class AdvancedQueryBuilderPanel extends Div {
 					p.setValue(t1.getValue());
 					p.setDisplayValue(t1.getValue());
 				});
+				t1.addEventListener(Events.ON_OK, e -> {
+					p.setValue(t1.getValue());
+					p.setDisplayValue(t1.getValue());
+					applyAndClose();
+				});
 				valLayout.appendChild(t1);
 				if (isBetween) {
 					Textbox t2 = new Textbox(p.getValueTo() != null ? p.getValueTo().toString() : "");
@@ -453,23 +477,48 @@ public class AdvancedQueryBuilderPanel extends Div {
 						p.setValueTo(t2.getValue());
 						p.setDisplayValueTo(t2.getValue());
 					});
+					t2.addEventListener(Events.ON_OK, e -> {
+						p.setValueTo(t2.getValue());
+						p.setDisplayValueTo(t2.getValue());
+						applyAndClose();
+					});
 					valLayout.appendChild(t2);
 				}
 			}
 		};
 
+		Runnable populateOperators = () -> {
+			opList.getItems().clear();
+			GridField field = Util.isEmpty(p.getTabUU(), true) ? dataSource.getFilterField(p.getColumnName()) : null;
+			String[] ops = getOperatorsForField(field);
+			String normOp = FilterPredicate.normalizeOperator(p.getOperator());
+			Listitem selOp = null;
+			for (String op : ops) {
+				Listitem li = opList.appendItem(op.trim(), op);
+				li.setValue(op);
+				if (op.equals(normOp))
+					selOp = li;
+			}
+			opList.setSelectedItem(selOp != null ? selOp : opList.getItemAtIndex(0));
+			rebuildEditors.run();
+		};
+
 		Runnable populateColumns = () -> {
 			colCombo.getItems().clear();
-			String tabUU = (String) tabCombo.getSelectedItem().getValue();
+			Listitem tabSel = tabList.getSelectedItem();
+			String tabUU = tabSel != null && tabSel.getValue() != null ? tabSel.getValue().toString() : "";
 			p.setTabUU(Util.isEmpty(tabUU, true) ? null : tabUU);
 			Comboitem selCol = null;
 			if (Util.isEmpty(tabUU, true)) {
 				List<GridField> fields = new ArrayList<>();
-				for (GridField f : dataSource.getFields()) {
+				java.util.Set<String> seenCols = new java.util.HashSet<>();
+				for (GridField f : dataSource.getFilterFields()) {
 					if (f == null || f.isEncrypted() || f.isEncryptedColumn() || f.isHeading()
 							|| DisplayType.Button == f.getDisplayType() || f.isToolbarOnlyButton())
 						continue;
-					if (Util.isEmpty(f.getHeader(), true))
+					if (Util.isEmpty(f.getHeader(), true) || Util.isEmpty(f.getColumnName(), true))
+						continue;
+					if (!seenCols.add(f.getColumnName().toUpperCase()))
 						continue;
 					fields.add(f);
 				}
@@ -501,26 +550,49 @@ public class AdvancedQueryBuilderPanel extends Div {
 			}
 			if (selCol != null)
 				colCombo.setSelectedItem(selCol);
-			rebuildEditors.run();
+			populateOperators.run();
 		};
 
-		tabCombo.addEventListener(Events.ON_SELECT, e -> {
+		tabList.addEventListener(Events.ON_SELECT, e -> {
 			p.setColumnName(null);
 			p.setValue(null);
 			p.setValueTo(null);
 			populateColumns.run();
 		});
-		colCombo.addEventListener(Events.ON_SELECT, e -> {
+		Runnable applyColumnSelection = () -> {
 			Comboitem si = colCombo.getSelectedItem();
+			if (si == null && !Util.isEmpty(colCombo.getValue(), true)) {
+				String typed = colCombo.getValue().trim();
+				for (Comboitem item : colCombo.getItems()) {
+					if (typed.equalsIgnoreCase(item.getLabel())) {
+						colCombo.setSelectedItem(item);
+						si = item;
+						break;
+					}
+				}
+			}
 			if (si != null) {
-				p.setColumnName((String) si.getValue());
+				String newCol = (String) si.getValue();
+				if (newCol != null && newCol.equalsIgnoreCase(p.getColumnName()))
+					return;
+				p.setColumnName(newCol);
 				p.setInfoName(si.getLabel());
 				p.setValue(null);
 				p.setValueTo(null);
-				rebuildEditors.run();
+				// Default free-text columns to LIKE for natural search (never for lookups or multi-select)
+				GridField selectedField = Util.isEmpty(p.getTabUU(), true)
+						? dataSource.getFilterField(p.getColumnName()) : null;
+				if (selectedField != null && isFreeTextDisplayType(selectedField.getDisplayType())) {
+					p.setOperator(FilterPredicate.OP_LIKE);
+				} else {
+					p.setOperator(FilterPredicate.OP_EQUAL);
+				}
+				populateOperators.run();
 			}
-		});
-		opCombo.addEventListener(Events.ON_SELECT, e -> rebuildEditors.run());
+		};
+		colCombo.addEventListener(Events.ON_SELECT, e -> applyColumnSelection.run());
+		colCombo.addEventListener(Events.ON_CHANGE, e -> applyColumnSelection.run());
+		opList.addEventListener(Events.ON_SELECT, e -> rebuildEditors.run());
 		populateColumns.run();
 
 		// 5. Remove rule button
@@ -534,5 +606,101 @@ public class AdvancedQueryBuilderPanel extends Div {
 		row.appendChild(delBtn);
 
 		return row;
+	}
+
+	static boolean isFreeTextDisplayType(int dt) {
+		return DisplayType.isText(dt)
+				&& !DisplayType.isLookup(dt)
+				&& !DisplayType.isChosenMultipleSelection(dt)
+				&& !DisplayType.isEditableChosenMultipleSelection(dt)
+				&& !DisplayType.isMultiID(dt)
+				&& dt != DisplayType.RadiogroupList;
+	}
+
+	static String resolveLookupDisplay(GridField field, Object value) {
+		if (value == null)
+			return "";
+		if (field != null && field.getLookup() != null) {
+			int dt = field.getDisplayType();
+			if (DisplayType.isChosenMultipleSelection(dt) || DisplayType.isMultiID(dt)) {
+				String csv = String.valueOf(value).trim();
+				if (csv.isEmpty())
+					return "";
+				boolean numericId = DisplayType.isMultiID(dt) || dt != DisplayType.ChosenMultipleSelectionList;
+				StringBuilder sb = new StringBuilder();
+				for (String rawTok : csv.split(",")) {
+					String tok = rawTok.trim();
+					if (tok.isEmpty())
+						continue;
+					Object key = tok;
+					if (numericId) {
+						try {
+							key = Integer.valueOf(tok);
+						} catch (NumberFormatException ignored) {
+							key = tok;
+						}
+					}
+					String disp = field.getLookup().getDisplay(key);
+					if (Util.isEmpty(disp, true) && key instanceof Integer) {
+						disp = field.getLookup().getDisplay(tok);
+					}
+					if (sb.length() > 0)
+						sb.append(", ");
+					sb.append(!Util.isEmpty(disp, true) ? disp : tok);
+				}
+				return sb.toString();
+			}
+			String disp = field.getLookup().getDisplay(value);
+			if (!Util.isEmpty(disp, true))
+				return disp;
+		}
+		return "";
+	}
+
+	private static String resolveEditorDisplay(GridField field, WEditor editor, Object value) {
+		if (value == null)
+			return "";
+		String lookupDisp = resolveLookupDisplay(field, value);
+		if (!Util.isEmpty(lookupDisp, true))
+			return lookupDisp;
+		if (editor != null) {
+			String edDisp = editor.getDisplay();
+			if (!Util.isEmpty(edDisp, true))
+				return edDisp;
+		}
+		return String.valueOf(value);
+	}
+
+	private static String[] getOperatorsForField(GridField field) {
+		if (field == null) {
+			return new String[] {
+					FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
+					FilterPredicate.OP_GREATER, FilterPredicate.OP_GREATER_EQUAL,
+					FilterPredicate.OP_LESS, FilterPredicate.OP_LESS_EQUAL,
+					FilterPredicate.OP_LIKE, FilterPredicate.OP_NOT_LIKE,
+					FilterPredicate.OP_BETWEEN, FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL
+			};
+		}
+		int dt = field.getDisplayType();
+		if (isFreeTextDisplayType(dt)) {
+			return new String[] {
+					FilterPredicate.OP_LIKE, FilterPredicate.OP_NOT_LIKE,
+					FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
+					FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL
+			};
+		}
+		if (DisplayType.isNumeric(dt) || DisplayType.isDate(dt)) {
+			return new String[] {
+					FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
+					FilterPredicate.OP_GREATER, FilterPredicate.OP_GREATER_EQUAL,
+					FilterPredicate.OP_LESS, FilterPredicate.OP_LESS_EQUAL,
+					FilterPredicate.OP_BETWEEN, FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL
+			};
+		}
+		// ID / Lookup / List / YesNo / Multi-select
+		return new String[] {
+				FilterPredicate.OP_EQUAL, FilterPredicate.OP_NOT_EQUAL,
+				FilterPredicate.OP_IS_NULL, FilterPredicate.OP_IS_NOT_NULL
+		};
 	}
 }

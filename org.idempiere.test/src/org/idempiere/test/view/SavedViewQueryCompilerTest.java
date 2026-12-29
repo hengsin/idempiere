@@ -32,9 +32,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.compiere.model.GridField;
+import org.compiere.model.GridFieldVO;
 import org.compiere.model.MQuery;
+import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.idempiere.db.util.SQLFragment;
 import org.idempiere.view.FilterGroup;
@@ -151,5 +155,66 @@ public class SavedViewQueryCompilerTest {
 		SQLFragment f2 = q2.getSQLFilter();
 		assertEquals("(UPPER(C_BPartner.Name) LIKE ?)", f2.sqlClause());
 		assertEquals(List.of("%C%"), f2.parameters());
+	}
+
+	@Test
+	void testCompileToSQLFragmentWithColumnOverrides() {
+		FilterGroup group = new FilterGroup(MatchMode.ALL);
+		group.addPredicate(new FilterPredicate("BPName", FilterPredicate.OP_LIKE, "Joe"));
+		group.addPredicate(new FilterPredicate("GrandTotal", FilterPredicate.OP_GREATER, 50));
+		group.addPredicate(FilterPredicate.history(FilterPredicate.HISTORY_WEEK));
+
+		Map<String, String> overrides = Map.of(
+				"BPName", "bp.Name",
+				"GrandTotal", "o.GrandTotal");
+		SQLFragment frag = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", group, null, overrides);
+
+		assertTrue(frag.sqlClause().contains("UPPER(bp.Name) LIKE ?"));
+		assertTrue(frag.sqlClause().contains("o.GrandTotal > ?"));
+		assertTrue(frag.sqlClause().contains("o.Updated >= ?"));
+		assertEquals(3, frag.parameters().size());
+		assertEquals("JOE%", frag.parameters().get(0));
+	}
+
+	@Test
+	void testChosenMultipleSelectionSearchCsvCompilesToIntegerIn() {
+		GridFieldVO vo = GridFieldVO.createParameter(Env.getCtx(), 1, 0, 200002, 0,
+				"C_BPartner_ID", "Business Partner", DisplayType.ChosenMultipleSelectionSearch, 0, false, false, null);
+		vo.displayType = DisplayType.ChosenMultipleSelectionSearch;
+		GridField bpField = new GridField(vo);
+
+		FilterGroup group = new FilterGroup(MatchMode.ALL);
+		group.addPredicate(new FilterPredicate("C_BPartner_ID", FilterPredicate.OP_EQUAL, "118,119"));
+
+		SQLFragment frag = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", group, new GridField[] { bpField }, Map.of("C_BPartner_ID", "o.C_BPartner_ID"));
+		assertEquals("o.C_BPartner_ID IN (?,?)", frag.sqlClause());
+		assertEquals(List.of(118, 119), frag.parameters());
+
+		FilterGroup negGroup = new FilterGroup(MatchMode.ALL);
+		negGroup.addPredicate(new FilterPredicate("C_BPartner_ID", FilterPredicate.OP_NOT_EQUAL, "118,119"));
+		SQLFragment negFrag = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", negGroup, new GridField[] { bpField }, Map.of("C_BPartner_ID", "o.C_BPartner_ID"));
+		assertEquals("o.C_BPartner_ID NOT IN (?,?)", negFrag.sqlClause());
+		assertEquals(List.of(118, 119), negFrag.parameters());
+
+		FilterGroup singleGroup = new FilterGroup(MatchMode.ALL);
+		singleGroup.addPredicate(new FilterPredicate("C_BPartner_ID", FilterPredicate.OP_EQUAL, "118"));
+		SQLFragment singleFrag = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", singleGroup, new GridField[] { bpField }, Map.of("C_BPartner_ID", "o.C_BPartner_ID"));
+		assertEquals("o.C_BPartner_ID = ?", singleFrag.sqlClause());
+		assertEquals(List.of(118), singleFrag.parameters());
+
+		// Even when GridField metadata is absent, CSV integer IDs on *_ID columns compile to IN (?,?)
+		SQLFragment fallbackMulti = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", group, null, Map.of("C_BPartner_ID", "o.C_BPartner_ID"));
+		assertEquals("o.C_BPartner_ID IN (?,?)", fallbackMulti.sqlClause());
+		assertEquals(List.of(118, 119), fallbackMulti.parameters());
+
+		SQLFragment fallbackSingle = SavedViewQueryCompiler.compileToSQLFragment(
+				Env.getCtx(), "o", singleGroup, null, Map.of("C_BPartner_ID", "o.C_BPartner_ID"));
+		assertEquals("o.C_BPartner_ID = ?", fallbackSingle.sqlClause());
+		assertEquals(List.of(118), fallbackSingle.parameters());
 	}
 }

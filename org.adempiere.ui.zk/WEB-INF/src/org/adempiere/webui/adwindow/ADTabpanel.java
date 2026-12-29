@@ -525,7 +525,9 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
         listPanel.setWindowNo(windowNo);
         listPanel.setADWindowPanel(winPanel);
 
-		if (!detailPaneMode && gridTab.getTabLevel() == 0) {
+		boolean savedViewsEnabled = MSysConfig.getBooleanValue(MSysConfig.ZK_SAVED_VIEWS_ENABLED, true,
+				Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
+		if (!detailPaneMode && gridTab.getTabLevel() == 0 && savedViewsEnabled) {
 			Component formParent = form.getParent();
 			savedViewController = new SavedViewController(this, winPanel, listPanel, form, formParent);
 

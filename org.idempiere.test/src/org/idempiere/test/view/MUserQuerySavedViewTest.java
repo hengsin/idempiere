@@ -29,11 +29,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
+
+import org.compiere.model.MColumn;
+import org.compiere.model.MInfoWindow;
+import org.compiere.model.MTable;
 import org.compiere.model.MUserQuery;
 import org.compiere.model.MUserQuery.ShareScope;
 import org.compiere.util.Env;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.view.SavedViewConfig;
+import org.idempiere.view.SavedViewConfig.ParameterValue;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -69,5 +75,41 @@ public class MUserQuerySavedViewTest extends AbstractTestCase {
 		assertEquals("DocStatus", forked.getSavedViewConfig().getGroupByColumn());
 		assertFalse(forked.isDefault());
 		assertNotNull(forked.getCode());
+	}
+
+	@Test
+	void testInfoWindowSavedViewLookupAndFork() {
+		MInfoWindow iw = MInfoWindow.get("M_Product", getTrxName());
+		assertNotNull(iw);
+
+		// Verify lookup methods work safely even when no saved views exist yet
+		MUserQuery[] existing = MUserQuery.getForInfoWindow(Env.getCtx(), iw.getAD_InfoWindow_ID());
+		assertNotNull(existing);
+
+		MUserQuery uq = new MUserQuery(Env.getCtx(), 0, getTrxName());
+		uq.setName("Test InfoWindow View");
+		uq.setAD_InfoWindow_ID(iw.getAD_InfoWindow_ID());
+		uq.setAD_User_ID(Env.getAD_User_ID(Env.getCtx()));
+		uq.setViewLayout(SavedViewConfig.LAYOUT_TABLE);
+		SavedViewConfig cfg = new SavedViewConfig();
+		cfg.setParameterValues(Map.of("Value", new ParameterValue("Oak", null)));
+		cfg.setMatchAllCriteria(Boolean.TRUE);
+		uq.setSavedViewConfig(cfg);
+		uq.setIsDefault(true);
+
+		MTable uqTable = MTable.get(Env.getCtx(), MUserQuery.Table_Name);
+		MColumn tabCol = uqTable.getColumn(MUserQuery.COLUMNNAME_AD_Tab_ID);
+		if (tabCol != null && !tabCol.isMandatory()) {
+			uq.saveEx();
+			assertEquals(iw.getAD_Table_ID(), uq.getAD_Table_ID());
+			MUserQuery forked = uq.forkForCurrentUser("Forked InfoWindow View");
+			assertEquals(iw.getAD_InfoWindow_ID(), forked.getAD_InfoWindow_ID());
+			assertEquals("Oak", forked.getSavedViewConfig().getParameterValues().get("Value").getValue());
+		} else {
+			// Verify fork preserves AD_InfoWindow_ID and ParameterValues in-memory until AD_Tab_ID is made nullable
+			MUserQuery forked = uq.forkForCurrentUser("Forked InfoWindow View");
+			assertEquals(iw.getAD_InfoWindow_ID(), forked.getAD_InfoWindow_ID());
+			assertEquals("Oak", forked.getSavedViewConfig().getParameterValues().get("Value").getValue());
+		}
 	}
 }

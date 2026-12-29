@@ -10,6 +10,37 @@
 	flex-shrink: 0;
 }
 
+.info-saved-views-container {
+	width: 100%;
+	height: 100%;
+}
+
+.info-saved-views-header {
+	width: 100%;
+	max-height: 45vh;
+	overflow-y: auto;
+	border-top: 1px solid var(--zk-desktop-header-border-color, #e2e8f0);
+}
+
+.info-saved-views-body {
+	width: 100%;
+	height: 100%;
+	position: relative;
+	overflow: hidden;
+}
+
+.saved-view-renderer-host {
+	height: 100%;
+	overflow: auto;
+	width: 100%;
+}
+
+.info-saved-views-body .saved-view-table-root,
+.info-saved-views-body .grouped-table-container {
+	width: 100%;
+	height: 100%;
+}
+
 .saved-views-header.is-open {
 	animation: savedViewSlideDown 0.16s ease-out;
 }

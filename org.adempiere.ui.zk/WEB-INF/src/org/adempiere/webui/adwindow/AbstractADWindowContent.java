@@ -917,8 +917,11 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
         {
         	params = Env.mergeParameters(preParseWhere, where.toString(), extendedFilter.parameters().toArray(), params.toArray());
         }
+        boolean savedViewsEnabled = MSysConfig.getBooleanValue(MSysConfig.ZK_SAVED_VIEWS_ENABLED, true,
+                Env.getAD_Client_ID(ctx), Env.getAD_Org_ID(ctx));
+
         // Check default Saved View when no explicit incoming query (e.g. ZoomAcross) was provided
-        if (query == null && mTab.getTabLevel() == 0) {
+        if (savedViewsEnabled && query == null && mTab.getTabLevel() == 0) {
             org.compiere.model.MUserQuery defaultView = org.compiere.model.MUserQuery.getDefaultQuery(ctx, mTab.getAD_Tab_ID());
             if (defaultView != null) {
                 try {
@@ -964,26 +967,71 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
             require = no == -1 ? true : mTab.isQueryRequire(no);
         }
         
-        // High Volume / deferred initial load: open directly into Unified Saved Views prompt state
+        // High Volume / deferred initial load: Unified Saved Views prompt or classic modal FindWindow
         if (require)
         {
         	m_findCancelled = false;
         	m_findCreateNew = false;
-        	m_highVolumeDeferred = true;
-            MQuery emptyQuery = new MQuery(mTab.getTableName());
-            emptyQuery.addRestriction("1=2");
-            callback.onCallback(emptyQuery);
-            getComponent().addEventListener("onHighVolumeDeferred", ev -> {
-                if (adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
-                        && adtp.getSavedViewController() != null) {
-                    adtp.getSavedViewController().enterHighVolumePromptState();
-                }
-            });
-            Events.echoEvent("onHighVolumeDeferred", getComponent(), null);
+        	if (savedViewsEnabled)
+        	{
+        		m_highVolumeDeferred = true;
+	            MQuery emptyQuery = new MQuery(mTab.getTableName());
+	            emptyQuery.addRestriction("1=2");
+	            callback.onCallback(emptyQuery);
+	            getComponent().addEventListener("onHighVolumeDeferred", ev -> {
+	                if (adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp
+	                        && adtp.getSavedViewController() != null) {
+	                    adtp.getSavedViewController().enterHighVolumePromptState();
+	                }
+	            });
+	            Events.echoEvent("onHighVolumeDeferred", getComponent(), null);
+        	}
+        	else
+        	{
+	            GridField[] findFields = mTab.getFields();
+	            FindWindow findWindow = Extensions.getFindWindow(curWindowNo, 0, title, mTab.getAD_Table_ID(), mTab.getTableName(), new SQLFragment(where.toString(), params), findFields, 10, mTab.getAD_Tab_ID(), this);
+	            tabFindWindowHashMap.put(mTab, findWindow);
+	            setupEmbeddedFindwindow(findWindow);
+	            if (findWindow.initialize())
+	            {
+		        	findWindow.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
+						@Override
+						public void onEvent(Event event) throws Exception {
+							if (!findWindow.isCancel())
+				            {
+				            	m_findCreateNew = findWindow.isCreateNew();
+				            	MQuery result = findWindow.getQuery();
+				            	callback.onCallback(result);
+				            	EventListener<? extends Event> listener = findWindow.getEventListeners(DialogEvents.ON_WINDOW_CLOSE).iterator().next();
+				            	findWindow.removeEventListener(DialogEvents.ON_WINDOW_CLOSE, listener);
+				            	adTabbox.getSelectedTabpanel().onAfterFind();
+				            }
+				            else
+				            {
+				            	m_findCancelled = true;
+				            	callback.onCallback(null);
+				            }
+						}
+					});
+		        	getComponent().addEventListener("onInitialQuery", new EventListener<Event>() {
+						@Override
+						public void onEvent(Event event) throws Exception {
+							if (findWindow.getParent() != getComponent().getParent())
+								getComponent().getParent().appendChild(findWindow);
+							LayoutUtils.openEmbeddedWindow(getComponent().getParent(), findWindow, "overlap");
+						}
+					});
+		        	Events.echoEvent("onInitialQuery", getComponent(), null);
+	            }
+	            else
+	            {
+	            	callback.onCallback(query);
+	            }
+        	}
         }
         else
         {
-            if (query != null && query.isActive()) {
+            if (savedViewsEnabled && query != null && query.isActive()) {
                 getComponent().addEventListener("onSyncIncomingQuery", ev -> {
                     if (ev.getData() instanceof MQuery mq
                             && adTabbox.getSelectedTabpanel() instanceof ADTabpanel adtp

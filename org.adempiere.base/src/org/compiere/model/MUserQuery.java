@@ -114,6 +114,60 @@ public class MUserQuery extends X_AD_UserQuery
 	}
 
 	/**
+	 * Resolve the default saved view for an info window with precedence:
+	 * User default -> Role default -> Tenant default -> System default.
+	 * @param ctx context
+	 * @param AD_InfoWindow_ID info window ID
+	 * @return default {@link MUserQuery} or null
+	 */
+	public static MUserQuery getDefaultQueryForInfoWindow(Properties ctx, int AD_InfoWindow_ID)
+	{
+		if (AD_InfoWindow_ID <= 0)
+			return null;
+		int AD_Client_ID = Env.getAD_Client_ID(ctx);
+		int AD_User_ID = Env.getAD_User_ID(ctx);
+		int AD_Role_ID = Env.getAD_Role_ID(ctx);
+
+		MUserQuery uq = new Query(ctx, Table_Name,
+				"AD_Client_ID=? AND AD_InfoWindow_ID=? AND AD_User_ID=? AND IsDefault='Y'", null)
+				.setParameters(AD_Client_ID, AD_InfoWindow_ID, AD_User_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("Name")
+				.first();
+		if (uq != null)
+			return uq;
+
+		uq = new Query(ctx, Table_Name,
+				"AD_Client_ID IN (0,?) AND AD_InfoWindow_ID=? AND AD_User_ID IS NULL "
+				+ "AND (AD_Role_ID=? OR AD_Role_ID IN (SELECT Included_Role_ID FROM AD_Role_Included WHERE AD_Role_ID=? AND IsActive='Y')) "
+				+ "AND IsDefault='Y'", null)
+				.setParameters(AD_Client_ID, AD_InfoWindow_ID, AD_Role_ID, AD_Role_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("AD_Client_ID DESC, Name")
+				.first();
+		if (uq != null)
+			return uq;
+
+		if (AD_Client_ID > 0) {
+			uq = new Query(ctx, Table_Name,
+					"AD_Client_ID=? AND AD_InfoWindow_ID=? AND AD_User_ID IS NULL AND AD_Role_ID IS NULL AND IsDefault='Y'", null)
+					.setParameters(AD_Client_ID, AD_InfoWindow_ID)
+					.setOnlyActiveRecords(true)
+					.setOrderBy("Name")
+					.first();
+			if (uq != null)
+				return uq;
+		}
+
+		return new Query(ctx, Table_Name,
+				"AD_Client_ID=0 AND AD_InfoWindow_ID=? AND AD_User_ID IS NULL AND AD_Role_ID IS NULL AND IsDefault='Y'", null)
+				.setParameters(AD_InfoWindow_ID)
+				.setOnlyActiveRecords(true)
+				.setOrderBy("Name")
+				.first();
+	}
+
+	/**
 	 * Get all active saved views accessible to the current user for an AD_InfoWindow.
 	 * @param ctx context
 	 * @param AD_InfoWindow_ID info window ID
@@ -416,6 +470,13 @@ public class MUserQuery extends X_AD_UserQuery
 				setAD_Window_ID(tab.getAD_Window_ID());
 				setAD_Table_ID(tab.getAD_Table_ID());
 			}
+		} else if (getAD_InfoWindow_ID() > 0) {
+			setAD_Window_ID(0);
+			if (getAD_Table_ID() <= 0 || is_ValueChanged(COLUMNNAME_AD_InfoWindow_ID)) {
+				MInfoWindow iw = MInfoWindow.get(getAD_InfoWindow_ID(), get_TrxName());
+				if (iw != null && iw.getAD_Table_ID() > 0)
+					setAD_Table_ID(iw.getAD_Table_ID());
+			}
 		} else {
 			setAD_Window_ID(0);
 		}
@@ -467,6 +528,22 @@ public class MUserQuery extends X_AD_UserQuery
 				.setOnlyActiveRecords(true)
 				.first();
 	}	//	getDefaultQueriesForUserAndTab
+
+	/**
+	 * Retrieve any previous default user query for the same info window and current user.
+	 * @return previous default {@link MUserQuery} or null
+	 */
+	public MUserQuery getDefaultQueryForUserAndInfoWindow() {
+		if (getAD_InfoWindow_ID() <= 0)
+			return null;
+		String whereClause = "AD_InfoWindow_ID=? AND AD_User_ID=? "
+				+ "AND AD_UserQuery_ID !=? AND IsDefault=?";
+		return new Query(Env.getCtx(), Table_Name, whereClause, null)
+				.setParameters(getAD_InfoWindow_ID(), Env.getAD_User_ID(Env.getCtx()), getAD_UserQuery_ID(), true)
+				.setClient_ID()
+				.setOnlyActiveRecords(true)
+				.first();
+	}
 	
 	/**
 	 * Determine sharing scope of this saved view.

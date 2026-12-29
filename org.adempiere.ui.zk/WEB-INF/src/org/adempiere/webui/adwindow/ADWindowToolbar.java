@@ -393,8 +393,14 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
             			}
         			}
         		} else if (button.isSearchQueryComponent()) {
-    		        // Superseded by SavedViewBar in header tabs; keep fQueryName instantiated for API compatibility
-    		        fQueryName.setVisible(false);
+    		        boolean savedViewsEnabled = MSysConfig.getBooleanValue(MSysConfig.ZK_SAVED_VIEWS_ENABLED, true,
+    		                Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
+    		        if (savedViewsEnabled) {
+    		            // Superseded by SavedViewBar in header tabs; keep fQueryName instantiated for API compatibility
+    		            fQueryName.setVisible(false);
+    		        } else {
+    		            this.appendChild(fQueryName);
+    		        }
         		}
         	}
         }
