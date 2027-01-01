@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.PropertyResourceBundle;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
@@ -141,6 +142,29 @@ public class ReportStarter implements ProcessCall, ClientProcess
 	private static final String CURRENT_LANG = "CURRENT_LANG";		
 	private static final String RESOURCE_DIR = "RESOURCE_DIR";
 	private static final int DEFAULT_SWAP_MAX_PAGES = 100;
+	/** Built-in iDempiere parameters automatically injected by ReportStarter */
+	public static final Set<String> BUILTIN_PARAMETERS = Set.of(
+			"RECORD_ID",
+			"AD_PINSTANCE_ID",
+			"AD_CLIENT_ID",
+			"AD_ROLE_ID",
+			"AD_USER_ID",
+			"AD_CLIENT_NAME",
+			"AD_ROLE_NAME",
+			"AD_USER_NAME",
+			"AD_ORG_NAME",
+			"BASE_DIR",
+			SUBREPORT_DIR,
+			RESOURCE_DIR,
+			CURRENT_LANG,
+			COLUMN_LOOKUP,
+			"RESOURCE",
+			"AD_Language",
+			"ReportType",
+			ServerReportCtl.PARAM_PRINT_FORMAT,
+			ServerReportCtl.PARAM_PRINT_INFO,
+			ServerReportCtl.PARAM_PRINTER_NAME
+	);
 	/** Logger */
 	private static final CLogger log = CLogger.getCLogger(ReportStarter.class);
 	private static File REPORT_HOME = null;
@@ -166,6 +190,20 @@ public class ReportStarter implements ProcessCall, ClientProcess
         
         JRPropertiesUtil.getInstance(jasperReportContext).setProperty("net.sf.jasperreports.awt.ignore.missing.font", "true");
     }
+
+	/**
+	 * @return configured Jasper report home directory
+	 */
+	public static File getReportHome() {
+		return REPORT_HOME;
+	}
+
+	/**
+	 * @return shared JasperReportsContext configured for compiling reports
+	 */
+	public static JasperReportsContext getJasperReportsContext() {
+		return jasperReportContext;
+	}
 
 	private ProcessInfo processInfo;
 	@SuppressWarnings("unused")

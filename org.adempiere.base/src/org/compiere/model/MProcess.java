@@ -27,6 +27,7 @@ import org.adempiere.util.ProcessUtil;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.JasperReportPathValidator;
 import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.compiere.wf.MWFNode;
@@ -635,6 +636,24 @@ public class MProcess extends X_AD_Process implements ImmutablePOSupport
 	protected boolean beforeSave(boolean newRecord) {
 		if (getAllowMultipleExecution() == null)
 			setAllowMultipleExecution(ALLOWMULTIPLEEXECUTION_NotFromSameUserAndParameters);
+
+		String jasperReport = getJasperReport();
+		if (!Util.isEmpty(jasperReport, true)) {
+			jasperReport = jasperReport.trim();
+			if (!jasperReport.equals(getJasperReport()))
+				setJasperReport(jasperReport);
+
+			if (newRecord || is_ValueChanged(COLUMNNAME_JasperReport)) {
+				JasperReportPathValidator.ValidationResult result = JasperReportPathValidator.validate(jasperReport);
+				if (!result.isValid()) {
+					log.saveError("Error", result.getLocalizedMessage(getCtx()));
+					return false;
+				}
+			}
+
+			if (!isReport())
+				setIsReport(true);
+		}
 		return true;
 	}
 

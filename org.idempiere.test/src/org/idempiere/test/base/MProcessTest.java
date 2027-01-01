@@ -172,7 +172,7 @@ public class MProcessTest extends AbstractTestCase {
             source.setIsBetaFunctionality(true);
             source.setIsDirectPrint(true);
             source.setIsReport(true);
-            source.setJasperReport("SourceJasper");
+            source.setJasperReport("SourceJasper.jrxml");
             source.setProcedureName("proc_source");
             source.setShowHelp(MProcess.SHOWHELP_ShowHelp);
             source.saveEx();
@@ -502,7 +502,7 @@ public class MProcessTest extends AbstractTestCase {
             source.setIsBetaFunctionality(true);
             source.setIsDirectPrint(true);
             source.setIsReport(true);
-            source.setJasperReport("SourceJasper");
+            source.setJasperReport("SourceJasper.jrxml");
             source.setProcedureName("proc_source");
             source.setShowHelp(MProcess.SHOWHELP_ShowHelp);
             source.saveEx();
@@ -692,5 +692,32 @@ public class MProcessTest extends AbstractTestCase {
         pi.setAD_PInstance_ID(pinstance.getAD_PInstance_ID());
 		ok = process.processIt(pi, trx, true);
         assertTrue(ok, "Java process should call startClass and return true");
+    }
+
+    /**
+     * Test JasperReport path syntax validation and IsReport auto-defaulting in MProcess.beforeSave.
+     */
+    @Test
+    public void testBeforeSave_JasperReportValidation() {
+        MProcess invalid = new MProcess(ctx, 0, getTrxName());
+        invalid.setValue("TestInvalidJasper_" + UUID.randomUUID().toString().substring(0, 8));
+        invalid.setName("Test Invalid Jasper");
+        invalid.setJasperReport("ftp://example.com/report.jrxml");
+        assertFalse(invalid.save(), "Unsupported URI scheme must be rejected in beforeSave");
+
+        invalid.setJasperReport("attachment:");
+        assertFalse(invalid.save(), "Missing attachment filename must be rejected in beforeSave");
+
+        invalid.setJasperReport("report.txt");
+        assertFalse(invalid.save(), "Unsupported extension must be rejected in beforeSave");
+
+        MProcess valid = new MProcess(ctx, 0, getTrxName());
+        valid.setValue("TestValidJasper_" + UUID.randomUUID().toString().substring(0, 8));
+        valid.setName("Test Valid Jasper");
+        valid.setIsReport(false);
+        valid.setJasperReport("  attachment:SampleReport.jrxml  ");
+        assertTrue(valid.save(), "Valid attachment JasperReport path must save successfully");
+        assertEquals("attachment:SampleReport.jrxml", valid.getJasperReport(), "JasperReport value should be trimmed");
+        assertTrue(valid.isReport(), "IsReport must be auto-enabled when JasperReport is set");
     }
 }
